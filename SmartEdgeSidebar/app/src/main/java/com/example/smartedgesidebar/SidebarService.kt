@@ -1065,6 +1065,48 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun isPackagesFrozen(packages: List<String>): Boolean {
+        val installed = packages.filter { pkg ->
+            runCatching { packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+        }
+        if (installed.isEmpty()) return false
+        return installed.all { pkg ->
+            runCatching {
+                val st = packageManager.getApplicationEnabledSetting(pkg)
+                st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                    st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun togglePackagesFrozenRoot(label: String, packages: List<String>, freeze: Boolean, onDone: (Boolean) -> Unit) {
+        val action = if (freeze) "disable" else "enable"
+        Thread {
+            var anyOk = false
+            for (pkg in packages) {
+                val exists = runCatching { packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+                if (exists) {
+                    val ok = runCatching {
+                        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm $action $pkg"))
+                        proc.waitFor() == 0
+                    }.getOrDefault(false)
+                    if (ok) anyOk = true
+                }
+            }
+            val nowFrozen = isPackagesFrozen(packages)
+            tapHandler.post {
+                onDone(nowFrozen)
+                onRefreshApps()
+                val msg = when {
+                    anyOk && nowFrozen -> "$label: congelado (0 RAM)"
+                    anyOk && !nowFrozen -> "$label: activado"
+                    else -> "No se pudo cambiar $label (verifica Root)"
+                }
+                Toast.makeText(this@SidebarService, msg, Toast.LENGTH_SHORT).show()
+            }
+        }.start()
+    }
+
     @Composable
     private fun AppSidebar(
         apps: List<LaunchableApp>,
@@ -1938,90 +1980,93 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
 
     @Composable
     private fun TouchOptionsPopup(
-        expanded: Boolean,
-        enabled: Boolean,
-        pencilEnabled: Boolean,
-        playStoreEnabled: Boolean,
-        onDismiss: () -> Unit,
-        onTogglePlayStore: (Boolean) -> Unit,
-        onTogglePencil: (Boolean) -> Unit,
-        onTogglePresses: (Boolean) -> Unit,
-        onClosePanel: () -> Unit
+        expanded: Boolean, menuLevel: Int, refreshTrigger: Int, enabled: Boolean, pencilEnabled: Boolean,
+        onChangeLevel: (Int) -> Unit, onDismiss: () -> Unit, isFrozenCheck: (List<String>) -> Boolean,
+        onToggleFreeze: (String, List<String>, Boolean) -> Unit, onTogglePencil: (Boolean) -> Unit,
+        onTogglePresses: (Boolean) -> Unit, onClosePanel: () -> Unit
     ) {
         if (!expanded) return
-        val positionProvider = remember {
-            object : PopupPositionProvider {
-                override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-                    val x = (anchorBounds.right - popupContentSize.width).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-                    val y = if (anchorBounds.bottom + popupContentSize.height <= windowSize.height) anchorBounds.bottom
-                    else (anchorBounds.top - popupContentSize.height).coerceAtLeast(0)
-                    return IntOffset(x, y)
-                }
+        val positionProvider = remember { object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val x = (anchorBounds.right - popupContentSize.width).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                val y = if (anchorBounds.bottom + popupContentSize.height <= windowSize.height) anchorBounds.bottom else (anchorBounds.top - popupContentSize.height).coerceAtLeast(0)
+                return IntOffset(x, y)
             }
-        }
-        Popup(
-            popupPositionProvider = positionProvider,
-            onDismissRequest = onDismiss,
-            properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)
-        ) {
-            Surface(
-                modifier = Modifier.width(280.dp).heightIn(max = 320.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xF21E2228),
-                shadowElevation = 14.dp,
-                border = BorderStroke(1.dp, Color(0xFF333A45))
-            ) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (enabled) Color(0x332BB99A) else Color.Transparent)
-                            .clickable { onTogglePresses(!enabled) }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Accessibility, contentDescription = null, tint = if (enabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Mostrar presiones", color = if (enabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = enabled, onCheckedChange = null)
-                    }
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (pencilEnabled) Color(0x332BB99A) else Color.Transparent)
-                            .clickable { onTogglePencil(!pencilEnabled) }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, tint = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Lápiz", color = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = pencilEnabled, onCheckedChange = null)
-                    }
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (playStoreEnabled) Color(0x332BB99A) else Color.Transparent)
-                            .clickable { onTogglePlayStore(!playStoreEnabled) }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Apps, contentDescription = null, tint = if (playStoreEnabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Play Store", color = if (playStoreEnabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = playStoreEnabled, onCheckedChange = null)
-                    }
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp)
-                            .clip(RoundedCornerShape(8.dp)).clickable { onDismiss(); onClosePanel() }.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Cerrar panel", color = Color(0xFFF1F5F9), fontSize = 13.sp)
+        }}
+        val playStorePkgs = listOf("com.android.vending")
+        val systemBloatPkgs = listOf("com.applovin.array.apphub.samsung", "com.sec.android.emergencylauncher", "com.samsung.android.app.sharelive", "com.sec.android.diagmonagent", "com.samsung.cmh", "com.samsung.android.scs", "com.miui.analytics", "com.miui.msa.global", "com.xiaomi.mipicks", "com.miui.daemon", "com.xiaomi.joyose", "com.miui.yellowpage", "com.google.android.feedback", "com.google.android.apps.wellbeing", "com.google.android.marvin.talkback")
+        val bravePkgs = listOf("com.brave.browser")
+        val variosItems = listOf(
+            Triple("Mensajes (SMS)", listOf("com.google.android.apps.messaging", "com.android.mms"), Icons.Default.Notifications),
+            Triple("Teclado Sistema", listOf("com.samsung.android.honeyboard", "com.google.android.inputmethod.latin", "com.android.inputmethod.latin"), Icons.Default.Edit),
+            Triple("Diccionario del usuario", listOf("com.android.providers.userdictionary"), Icons.Default.Info),
+            Triple("Captura de pantalla", listOf("com.samsung.android.app.smartcapture", "com.miui.screenshot"), Icons.Default.Layers),
+            Triple("Transferencia USB (MTP)", listOf("com.samsung.android.MtpApplication", "com.android.mtp"), Icons.Default.Folder),
+            Triple("Contactos (Sistema)", listOf("com.android.providers.contacts", "com.samsung.android.providers.contacts"), Icons.Default.Security),
+            Triple("Números bloqueados (Sistema)", listOf("com.android.providers.blockednumber"), Icons.Default.Security)
+        )
+        Popup(popupPositionProvider = positionProvider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
+            Surface(modifier = Modifier.width(280.dp).heightIn(max = 380.dp), shape = RoundedCornerShape(14.dp), color = Color(0xF21E2228), shadowElevation = 14.dp, border = BorderStroke(1.dp, Color(0xFF333A45))) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
+                    if (menuLevel == 0) {
+                        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (enabled) Color(0x332BB99A) else Color.Transparent).clickable { onTogglePresses(!enabled) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Accessibility, null, tint = if (enabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Mostrar presiones", color = if (enabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = enabled, onCheckedChange = null)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (pencilEnabled) Color(0x332BB99A) else Color.Transparent).clickable { onTogglePencil(!pencilEnabled) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Edit, null, tint = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Lápiz", color = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = pencilEnabled, onCheckedChange = null)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        val playFrozen = remember(refreshTrigger) { isFrozenCheck(playStorePkgs) }
+                        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (playFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze("Play Store", playStorePkgs, !playFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Apps, null, tint = if (playFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Congelar Play Store", color = if (playFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = playFrozen, onCheckedChange = null)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(1) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Bolt, null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Liberar RAM", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onDismiss(); onClosePanel() }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Close, null, tint = Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Cerrar panel", color = Color(0xFFF1F5F9), fontSize = 13.sp)
+                        }
+                    } else if (menuLevel == 1) {
+                        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(0) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("<", color = Color(0xFF4EE2C0), fontSize = 15.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.width(12.dp)); Text("Volver · Liberar RAM", color = Color(0xFF4EE2C0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        val bloatFrozen = remember(refreshTrigger) { isFrozenCheck(systemBloatPkgs) }
+                        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (bloatFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze("Bloatware Sistema", systemBloatPkgs, !bloatFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CleaningServices, null, tint = if (bloatFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Bloatware Sistema", color = if (bloatFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = bloatFrozen, onCheckedChange = null)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        val braveFrozen = remember(refreshTrigger) { isFrozenCheck(bravePkgs) }
+                        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (braveFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze("Brave", bravePkgs, !braveFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Apps, null, tint = if (braveFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Brave Browser", color = if (braveFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = braveFrozen, onCheckedChange = null)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(2) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Tune, null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Varios", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(1) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("<", color = Color(0xFF4EE2C0), fontSize = 15.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.width(12.dp)); Text("Volver · Varios", color = Color(0xFF4EE2C0), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        variosItems.forEach { (itemLabel, itemPkgs, itemIcon) ->
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                            val itemFrozen = remember(refreshTrigger) { isFrozenCheck(itemPkgs) }
+                            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (itemFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze(itemLabel, itemPkgs, !itemFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(itemIcon, null, tint = if (itemFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp)); Text(itemLabel, color = if (itemFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1); Switch(checked = itemFrozen, onCheckedChange = null)
+                            }
+                        }
                     }
                 }
             }
