@@ -2010,28 +2010,28 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
                     if (menuLevel == 0) {
                         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (enabled) Color(0x332BB99A) else Color.Transparent).clickable { onTogglePresses(!enabled) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Accessibility, null, tint = if (enabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Accessibility, contentDescription = null, tint = if (enabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Mostrar presiones", color = if (enabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = enabled, onCheckedChange = null)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (pencilEnabled) Color(0x332BB99A) else Color.Transparent).clickable { onTogglePencil(!pencilEnabled) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Edit, null, tint = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Lápiz", color = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = pencilEnabled, onCheckedChange = null)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         val playFrozen = remember(refreshTrigger) { isFrozenCheck(playStorePkgs) }
                         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (playFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze("Play Store", playStorePkgs, !playFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Apps, null, tint = if (playFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Apps, contentDescription = null, tint = if (playFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Congelar Play Store", color = if (playFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = playFrozen, onCheckedChange = null)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(1) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Bolt, null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Liberar RAM", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onDismiss(); onClosePanel() }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Close, null, tint = Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Cerrar panel", color = Color(0xFFF1F5F9), fontSize = 13.sp)
                         }
                     } else if (menuLevel == 1) {
@@ -2041,18 +2041,18 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         val bloatFrozen = remember(refreshTrigger) { isFrozenCheck(systemBloatPkgs) }
                         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (bloatFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze("Bloatware Sistema", systemBloatPkgs, !bloatFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CleaningServices, null, tint = if (bloatFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.CleaningServices, contentDescription = null, tint = if (bloatFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Bloatware Sistema", color = if (bloatFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = bloatFrozen, onCheckedChange = null)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         val braveFrozen = remember(refreshTrigger) { isFrozenCheck(bravePkgs) }
                         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (braveFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze("Brave", bravePkgs, !braveFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Apps, null, tint = if (braveFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Apps, contentDescription = null, tint = if (braveFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Brave Browser", color = if (braveFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Switch(checked = braveFrozen, onCheckedChange = null)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(2) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Tune, null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Tune, contentDescription = null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Varios", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
@@ -2063,7 +2063,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                             val itemFrozen = remember(refreshTrigger) { isFrozenCheck(itemPkgs) }
                             Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (itemFrozen) Color(0x332BB99A) else Color.Transparent).clickable { onToggleFreeze(itemLabel, itemPkgs, !itemFrozen) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(itemIcon, null, tint = if (itemFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                                Icon(itemIcon, contentDescription = null, tint = if (itemFrozen) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(12.dp)); Text(itemLabel, color = if (itemFrozen) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1); Switch(checked = itemFrozen, onCheckedChange = null)
                             }
                         }
