@@ -1099,6 +1099,15 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             mutableStateOf(runCatching { android.provider.Settings.System.getInt(contentResolver, "show_touches", 0) == 1 }.getOrDefault(false))
         }
         var pencilEnabled by remember { mutableStateOf(PencilPreferences.enabled(this@SidebarService)) }
+        var playStoreEnabled by remember {
+            mutableStateOf(
+                runCatching {
+                    val state = packageManager.getApplicationEnabledSetting("com.android.vending")
+                    state != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
+                        state != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                }.getOrDefault(true)
+            )
+        }
         val headerButtonSize = ((config.panelWidthDp - 20f) / 5f).coerceIn(24f, 48f).dp
         val headerIconSize = (headerButtonSize.value * 0.54f).coerceIn(16f, 26f).dp
         var selectionMode by remember { mutableStateOf(false) }
@@ -1403,7 +1412,32 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                         expanded = quickMenuExpanded,
                         enabled = showPressesEnabled,
                         pencilEnabled = pencilEnabled,
+                        playStoreEnabled = playStoreEnabled,
                         onDismiss = { quickMenuExpanded = false },
+                        onTogglePlayStore = { enableStore ->
+                            val action = if (enableStore) "enable" else "disable"
+                            Thread {
+                                val ok = runCatching {
+                                    val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm $action com.android.vending"))
+                                    proc.waitFor() == 0
+                                }.getOrDefault(false)
+                                val isNowEnabled = runCatching {
+                                    val st = packageManager.getApplicationEnabledSetting("com.android.vending")
+                                    st != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
+                                        st != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+                                }.getOrDefault(true)
+                                tapHandler.post {
+                                    playStoreEnabled = isNowEnabled
+                                    onRefreshApps()
+                                    val msg = when {
+                                        ok && !isNowEnabled -> "Play Store congelada (0 RAM)."
+                                        ok && isNowEnabled -> "Play Store activada."
+                                        else -> "No se pudo cambiar Play Store (verifica Root)."
+                                    }
+                                    Toast.makeText(this@SidebarService, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }.start()
+                        },
                         onTogglePencil = { enabled ->
                             pencilEnabled = enabled
                             quickMenuExpanded = false
@@ -1907,7 +1941,9 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         expanded: Boolean,
         enabled: Boolean,
         pencilEnabled: Boolean,
+        playStoreEnabled: Boolean,
         onDismiss: () -> Unit,
+        onTogglePlayStore: (Boolean) -> Unit,
         onTogglePencil: (Boolean) -> Unit,
         onTogglePresses: (Boolean) -> Unit,
         onClosePanel: () -> Unit
@@ -1962,6 +1998,20 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                         Spacer(Modifier.width(12.dp))
                         Text("Lápiz", color = if (pencilEnabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f))
                         Switch(checked = pencilEnabled, onCheckedChange = null)
+                    }
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (playStoreEnabled) Color(0x332BB99A) else Color.Transparent)
+                            .clickable { onTogglePlayStore(!playStoreEnabled) }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Apps, contentDescription = null, tint = if (playStoreEnabled) Color(0xFF4EE2C0) else Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text("Play Store", color = if (playStoreEnabled) Color(0xFF4EE2C0) else Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = playStoreEnabled, onCheckedChange = null)
                     }
                     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                     Row(
