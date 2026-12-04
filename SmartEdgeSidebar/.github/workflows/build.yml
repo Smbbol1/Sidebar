@@ -30,7 +30,7 @@ jobs:
             keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             BUILD_TOOLS=$(find $ANDROID_HOME/build-tools -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
             $BUILD_TOOLS/zipalign -p -f -v 4 app/build/intermediates/apk/debug/app-debug.apk aligned.apk
-            $BUILD_TOOLS/apksigner sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android --out VozFlow-Pro.apk aligned.apk
+            $BUILD_TOOLS/apksigner sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android --out SmartSideBar.apk aligned.apk
           fi
 
       - name: Subir APK en ZIP para descarga
