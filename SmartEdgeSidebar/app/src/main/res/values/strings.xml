@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="smart_edge_accessibility_service_description">Ejecuta atajos globales que el usuario asigna y, solo cuando inicia Limpiar caché o Cerrar aplicaciones, interactúa con las pantallas de Ajustes necesarias. En el cierre automático confirma Forzar detención en las apps seleccionadas; nunca borra datos. El proceso se puede cancelar.</string>
+    <string name="cache_cleaner_accessibility_service_description">Ayuda a Smart Edge a mostrar el progreso de limpieza de caché y el estado de cierre de aplicaciones.</string>
+    <string name="accessibility_service_description">Ejecuta acciones globales solo cuando el usuario activa un gesto o una herramienta de Smart Edge.</string>
+</resources>
