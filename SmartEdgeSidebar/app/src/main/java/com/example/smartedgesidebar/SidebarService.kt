@@ -1452,33 +1452,15 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                     }
                     TouchOptionsPopup(
                         expanded = quickMenuExpanded,
+                        menuLevel = quickMenuLevel,
+                        refreshTrigger = refreshTrigger,
                         enabled = showPressesEnabled,
                         pencilEnabled = pencilEnabled,
-                        playStoreEnabled = playStoreEnabled,
-                        onDismiss = { quickMenuExpanded = false },
-                        onTogglePlayStore = { enableStore ->
-                            val action = if (enableStore) "enable" else "disable"
-                            Thread {
-                                val ok = runCatching {
-                                    val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm $action com.android.vending"))
-                                    proc.waitFor() == 0
-                                }.getOrDefault(false)
-                                val isNowEnabled = runCatching {
-                                    val st = packageManager.getApplicationEnabledSetting("com.android.vending")
-                                    st != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
-                                        st != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
-                                }.getOrDefault(true)
-                                tapHandler.post {
-                                    playStoreEnabled = isNowEnabled
-                                    onRefreshApps()
-                                    val msg = when {
-                                        ok && !isNowEnabled -> "Play Store congelada (0 RAM)."
-                                        ok && isNowEnabled -> "Play Store activada."
-                                        else -> "No se pudo cambiar Play Store (verifica Root)."
-                                    }
-                                    Toast.makeText(this@SidebarService, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }.start()
+                        onChangeLevel = { quickMenuLevel = it },
+                        onDismiss = { quickMenuExpanded = false; quickMenuLevel = 0 },
+                        isFrozenCheck = { pkgs -> isPackagesFrozen(pkgs) },
+                        onToggleFreeze = { label, pkgs, freeze ->
+                            togglePackagesFrozen(label, pkgs, freeze) { refreshTrigger++ }
                         },
                         onTogglePencil = { enabled ->
                             pencilEnabled = enabled
