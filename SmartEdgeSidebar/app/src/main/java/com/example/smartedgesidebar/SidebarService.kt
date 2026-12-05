@@ -1977,7 +1977,6 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             Triple("Compartir en grupos", listOf("com.samsung.android.mobileservice"), Icons.Default.Apps),
             Triple("Cámara (Samsung)", listOf("com.sec.android.app.camera"), Icons.Default.VisibilityOff),
             Triple("Device Health Services", listOf("com.google.android.apps.turbo"), Icons.Default.Favorite),
-            Triple("Seguridad (Device Care)", listOf("com.samsung.android.lool"), Icons.Default.Security),
             Triple("Mensajes (SMS)", listOf("com.google.android.apps.messaging", "com.android.mms"), Icons.Default.Notifications),
             Triple("Teclado Sistema", listOf("com.samsung.android.honeyboard", "com.google.android.inputmethod.latin", "com.android.inputmethod.latin"), Icons.Default.Edit),
             Triple("Diccionario del usuario", listOf("com.android.providers.userdictionary"), Icons.Default.Info),
