@@ -1969,9 +1969,15 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             }
         }}
         val playStorePkgs = listOf("com.android.vending")
-        val systemBloatPkgs = listOf("com.applovin.array.apphub.samsung", "com.sec.android.emergencylauncher", "com.samsung.android.app.sharelive", "com.sec.android.diagmonagent", "com.samsung.cmh", "com.samsung.android.scs", "com.miui.analytics", "com.miui.msa.global", "com.xiaomi.mipicks", "com.miui.daemon", "com.xiaomi.joyose", "com.miui.yellowpage", "com.google.android.feedback", "com.google.android.apps.wellbeing", "com.google.android.marvin.talkback")
+        val systemBloatPkgs = listOf("com.applovin.array.apphub.samsung", "com.samsung.android.app.sharelive", "com.sec.android.diagmonagent", "com.miui.analytics", "com.miui.msa.global", "com.xiaomi.mipicks", "com.miui.daemon", "com.xiaomi.joyose", "com.miui.yellowpage", "com.google.android.feedback", "com.google.android.apps.wellbeing", "com.google.android.marvin.talkback")
         val bravePkgs = listOf("com.brave.browser")
         val variosItems = listOf(
+            Triple("Modos y rutinas", listOf("com.samsung.android.app.routines"), Icons.Default.Refresh),
+            Triple("Game Optimizing (GOS)", listOf("com.samsung.android.game.gos"), Icons.Default.Bolt),
+            Triple("Compartir en grupos", listOf("com.samsung.android.mobileservice"), Icons.Default.Apps),
+            Triple("Cámara (Samsung)", listOf("com.sec.android.app.camera"), Icons.Default.VisibilityOff),
+            Triple("Device Health Services", listOf("com.google.android.apps.turbo"), Icons.Default.Favorite),
+            Triple("Seguridad (Device Care)", listOf("com.samsung.android.lool"), Icons.Default.Security),
             Triple("Mensajes (SMS)", listOf("com.google.android.apps.messaging", "com.android.mms"), Icons.Default.Notifications),
             Triple("Teclado Sistema", listOf("com.samsung.android.honeyboard", "com.google.android.inputmethod.latin", "com.android.inputmethod.latin"), Icons.Default.Edit),
             Triple("Diccionario del usuario", listOf("com.android.providers.userdictionary"), Icons.Default.Info),
