@@ -10,12 +10,34 @@ android {
     namespace = "com.example.smartedgesidebar"
     compileSdk = 35
 
+    val ghRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+    val computedVersionCode = 40 + ghRunNumber
+
+    signingConfigs {
+        create("fixedSign") {
+            storeFile = file("smartsidebar.jks")
+            storePassword = "smartsidebar123"
+            keyAlias = "smartsidebar"
+            keyPassword = "smartsidebar123"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.example.smartedgesidebar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.0.38"
+        versionCode = computedVersionCode
+        versionName = "1.0.$computedVersionCode"
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("fixedSign")
+        }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixedSign")
+        }
     }
 
     buildFeatures {
