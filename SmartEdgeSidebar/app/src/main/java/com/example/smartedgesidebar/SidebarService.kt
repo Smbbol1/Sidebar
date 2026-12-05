@@ -90,8 +90,13 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
@@ -1081,6 +1086,128 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private data class FreezableAppEntry(
+        val label: String,
+        val packageName: String,
+        val isFrozen: Boolean,
+        val isSystemBloat: Boolean
+    )
+
+    private fun scanSafeFreezableApps(): List<FreezableAppEntry> {
+        val protectedExact = setOf(
+            packageName,
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.android.phone",
+            "com.android.bluetooth",
+            "com.android.nfc",
+            "com.android.shell",
+            "com.android.vending",
+            "com.google.android.gms",
+            "com.google.android.gsf",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.android.providers.media",
+            "com.android.providers.media.module",
+            "com.samsung.android.providers.media",
+            "com.android.providers.contacts",
+            "com.samsung.android.providers.contacts",
+            "com.android.providers.downloads",
+            "com.android.providers.settings",
+            "com.android.providers.telephony",
+            "com.sec.android.emergencylauncher",
+            "com.samsung.android.scs",
+            "com.samsung.android.lool",
+            "com.sec.android.app.launcher",
+            "com.miui.home",
+            "com.samsung.android.honeyboard"
+        )
+        val protectedPrefixes = listOf(
+            "com.android.internal.",
+            "com.android.server.",
+            "com.android.wifi",
+            "com.android.networkstack",
+            "com.qualcomm.",
+            "com.mediatek.",
+            "com.sec.android.Ril",
+            "com.samsung.android.biometrics",
+            "com.samsung.android.knox.containercore"
+        )
+        val bloatKeywords = listOf(
+            "spage", "apphub", "facebook", "bixby", "visionintelligence",
+            "kids", "ardrawing", "aremoji", "avatarstickers", "samsungpass",
+            "spay", "spp.push", "partnersetup", "sharelive", "diagmonagent",
+            "samsungapps", "themestore", "voc", "notes", "game.gos",
+            "game.gametools", "game.gamehome", "routines", "mobileservice",
+            "tachyon", "videos", "turbo", "wellbeing", "feedback", "talkback",
+            "miui.analytics", "msa.global", "mipicks", "miui.daemon", "joyose",
+            "yellowpage", "netflix", "spotify", "linkedin", "aura", "ironsource",
+            "applovin", "flipboard", "microsoft", "oneconnect", "smartswitch",
+            "scloud", "mygalaxy", "galaxyshop", "samsungtv"
+        )
+        val flags = android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS or
+            android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES
+        val apps = runCatching { packageManager.getInstalledApplications(flags) }.getOrDefault(emptyList())
+        val result = mutableListOf<FreezableAppEntry>()
+        for (info in apps) {
+            val pkg = info.packageName ?: continue
+            if (pkg in protectedExact) continue
+            if (protectedPrefixes.any { pkg.startsWith(it) }) continue
+            val isSystem = (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                (info.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            val lowerPkg = pkg.lowercase()
+            val matchesBloat = bloatKeywords.any { lowerPkg.contains(it) }
+            if (isSystem && !matchesBloat) continue
+            val st = runCatching { packageManager.getApplicationEnabledSetting(pkg) }.getOrDefault(
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            )
+            val frozen = st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                st == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+                !info.enabled
+            val label = runCatching { packageManager.getApplicationLabel(info).toString() }
+                .getOrDefault(pkg)
+                .ifBlank { pkg }
+            result.add(FreezableAppEntry(label = label, packageName = pkg, isFrozen = frozen, isSystemBloat = isSystem))
+        }
+        return result.sortedWith(compareByDescending<FreezableAppEntry> { it.isFrozen }.thenBy { it.label.lowercase() })
+    }
+
+    private fun applyBatchPackageActionRoot(packages: List<String>, mode: String, onDone: () -> Unit) {
+        if (packages.isEmpty()) return
+        Thread {
+            var okCount = 0
+            for (pkg in packages) {
+                val cmd = when (mode) {
+                    "freeze" -> "pm disable-user $pkg"
+                    "enable" -> "pm enable $pkg"
+                    "suspend" -> "pm suspend $pkg"
+                    else -> "pm disable-user $pkg"
+                }
+                val ok = runCatching {
+                    val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+                    proc.waitFor() == 0
+                }.getOrDefault(false)
+                if (ok) okCount++
+            }
+            val verb = when (mode) {
+                "freeze" -> "congelada(s)"
+                "enable" -> "activada(s)"
+                "suspend" -> "suspendida(s)"
+                else -> "actualizada(s)"
+            }
+            tapHandler.post {
+                onDone()
+                refreshAppsFromPanel()
+                Toast.makeText(
+                    this@SidebarService,
+                    if (okCount > 0) "$okCount app(s) $verb." else "No se pudo aplicar (verifica Root).",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }.start()
+    }
+
     private fun isPackagesFrozen(packages: List<String>): Boolean {
         val installed = packages.filter { pkg ->
             runCatching { packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
@@ -2026,6 +2153,11 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             Spacer(Modifier.width(12.dp)); Text("Liberar RAM", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(3) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Apps congeladas", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onDismiss(); onClosePanel() }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Cerrar panel", color = Color(0xFFF1F5F9), fontSize = 13.sp)
@@ -2050,6 +2182,48 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                         Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(2) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Tune, contentDescription = null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Varios", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (menuLevel == 3) {
+                        var searchQuery by remember { mutableStateOf("") }
+                        var localScanTick by remember { mutableStateOf(0) }
+                        var selectedPkgs by remember { mutableStateOf(setOf<String>()) }
+                        val scannedApps = remember(refreshTrigger, localScanTick) { scanSafeFreezableApps() }
+                        val filteredApps = remember(scannedApps, searchQuery) {
+                            val q = searchQuery.trim().lowercase()
+                            if (q.isEmpty()) scannedApps else scannedApps.filter {
+                                it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(0) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("<", color = Color(0xFF4EE2C0), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Volver · Apps (${filteredApps.size})", color = Color(0xFF4EE2C0), fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            if (selectedPkgs.isNotEmpty()) {
+                                Text("Limpiar", color = Color(0xFFD7DEE7), fontSize = 11.sp, modifier = Modifier.clickable { selectedPkgs = emptySet() })
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF282E38)).border(1.dp, Color(0xFF3B4452), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+                            if (searchQuery.isEmpty()) Text("Buscar app o paquete...", color = Color(0xFF8E99A8), fontSize = 12.sp)
+                            BasicTextField(value = searchQuery, onValueChange = { searchQuery = it }, singleLine = true, textStyle = TextStyle(color = Color(0xFFF1F5F9), fontSize = 12.sp), cursorBrush = SolidColor(Color(0xFF4EE2C0)), modifier = Modifier.fillMaxWidth())
+                        }
+                        if (selectedPkgs.isNotEmpty()) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF2BB99A)).clickable { applyBatchPackageActionRoot(selectedPkgs.toList(), "freeze") { selectedPkgs = emptySet(); localScanTick++ } }, contentAlignment = Alignment.Center) { Text("Congelar (${selectedPkgs.size})", color = Color(0xFF0E1418), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF334155)).clickable { applyBatchPackageActionRoot(selectedPkgs.toList(), "enable") { selectedPkgs = emptySet(); localScanTick++ } }, contentAlignment = Alignment.Center) { Text("Activar", color = Color(0xFFF1F5F9), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF475569)).clickable { applyBatchPackageActionRoot(selectedPkgs.toList(), "suspend") { selectedPkgs = emptySet(); localScanTick++ } }, contentAlignment = Alignment.Center) { Text("Suspender", color = Color(0xFFF1F5F9), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        filteredApps.forEach { app ->
+                            val isChecked = app.packageName in selectedPkgs
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).height(1.dp).background(Color(0xFF2D3440)))
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (isChecked) Color(0x262BB99A) else Color.Transparent).clickable { selectedPkgs = if (isChecked) selectedPkgs - app.packageName else selectedPkgs + app.packageName }.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = isChecked, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = Color(0xFF4EE2C0), uncheckedColor = Color(0xFF8E99A8)))
+                                Spacer(Modifier.width(6.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(app.label, color = Color(0xFFF1F5F9), fontSize = 12.sp, maxLines = 1)
+                                    Text(if (app.isFrozen) "Congelada · ${app.packageName}" else app.packageName, color = if (app.isFrozen) Color(0xFF4EE2C0) else Color(0xFF8E99A8), fontSize = 10.sp, maxLines = 1)
+                                }
+                            }
                         }
                     } else {
                         Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onChangeLevel(1) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
