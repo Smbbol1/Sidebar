@@ -975,21 +975,37 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     private fun openSamsungOptimizationScreen() {
-        val intent = Intent().setClassName(
-            "com.samsung.android.lool",
-            "com.samsung.android.sm.score.ui.ScoreBoardActivity"
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            removePanel()
-            startActivity(intent)
-        } catch (error: Exception) {
-            CrashDiagnostics.record(this, "Abrir mantenimiento de Samsung", error)
-            Toast.makeText(
-                this,
-                "No se pudo abrir la pantalla de optimización de Samsung. Comprueba que esté disponible en este dispositivo.",
-                Toast.LENGTH_LONG
-            ).show()
+        val candidates = listOfNotNull(
+            Intent("com.samsung.android.sm.ACTION_DASHBOARD")
+                .setPackage("com.samsung.android.lool")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent().setClassName(
+                "com.samsung.android.lool",
+                "com.samsung.android.sm.score.ui.ScoreBoardActivity"
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            packageManager.getLaunchIntentForPackage("com.samsung.android.lool")
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(android.provider.Settings.ACTION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        removePanel()
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            try {
+                startActivity(candidate)
+                return
+            } catch (error: Exception) {
+                lastError = error
+            }
         }
+        lastError?.let { CrashDiagnostics.record(this, "Abrir mantenimiento de Samsung", it) }
+        Toast.makeText(
+            this,
+            "No se pudo abrir la pantalla de optimización de Samsung.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun showRenameDialog(packageName: String, currentLabel: String) {
