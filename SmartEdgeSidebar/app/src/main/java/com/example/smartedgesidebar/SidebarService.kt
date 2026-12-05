@@ -1177,18 +1177,21 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         if (packages.isEmpty()) return
         Thread {
             var okCount = 0
-            for (pkg in packages) {
+            var requestedShizuku = false
+            var usedBackend = PrivilegedShellExecutor.Backend.NONE
+            for ((idx, pkg) in packages.withIndex()) {
                 val cmd = when (mode) {
                     "freeze" -> "pm disable-user $pkg"
                     "enable" -> "pm enable $pkg"
                     "suspend" -> "pm suspend $pkg"
                     else -> "pm disable-user $pkg"
                 }
-                val ok = runCatching {
-                    val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-                    proc.waitFor() == 0
-                }.getOrDefault(false)
-                if (ok) okCount++
+                val res = PrivilegedShellExecutor.execute(cmd, requestShizukuIfNeeded = (idx == 0))
+                if (res.permissionRequested) requestedShizuku = true
+                if (res.success) {
+                    okCount++
+                    usedBackend = res.backend
+                }
             }
             val verb = when (mode) {
                 "freeze" -> "congelada(s)"
@@ -1199,18 +1202,22 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             tapHandler.post {
                 onDone()
                 refreshAppsFromPanel()
-                Toast.makeText(
-                    this@SidebarService,
-                    if (okCount > 0) "$okCount app(s) $verb." else "No se pudo aplicar (verifica Root).",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val via = if (usedBackend == PrivilegedShellExecutor.Backend.SHIZUKU) " vía Shizuku" else ""
+                val msg = when {
+                    okCount > 0 -> "$okCount app(s) $verb$via."
+                    requestedShizuku -> "Concede permiso en Shizuku y vuelve a intentarlo."
+                    else -> "No se pudo aplicar (requiere Root o Shizuku activo)."
+                }
+                Toast.makeText(this@SidebarService, msg, Toast.LENGTH_SHORT).show()
             }
         }.start()
     }
 
     private fun isPackagesFrozen(packages: List<String>): Boolean {
+        val flags = android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS or
+            android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES
         val installed = packages.filter { pkg ->
-            runCatching { packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+            runCatching { packageManager.getApplicationInfo(pkg, flags); true }.getOrDefault(false)
         }
         if (installed.isEmpty()) return false
         return installed.all { pkg ->
@@ -1223,27 +1230,34 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     private fun togglePackagesFrozenRoot(label: String, packages: List<String>, freeze: Boolean, onDone: (Boolean) -> Unit) {
-        val action = if (freeze) "disable" else "enable"
+        val action = if (freeze) "disable-user" else "enable"
+        val flags = android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS or
+            android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES
         Thread {
             var anyOk = false
-            for (pkg in packages) {
-                val exists = runCatching { packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+            var requestedShizuku = false
+            var usedBackend = PrivilegedShellExecutor.Backend.NONE
+            for ((idx, pkg) in packages.withIndex()) {
+                val exists = runCatching { packageManager.getApplicationInfo(pkg, flags); true }.getOrDefault(false)
                 if (exists) {
-                    val ok = runCatching {
-                        val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm $action $pkg"))
-                        proc.waitFor() == 0
-                    }.getOrDefault(false)
-                    if (ok) anyOk = true
+                    val res = PrivilegedShellExecutor.execute("pm $action $pkg", requestShizukuIfNeeded = (idx == 0))
+                    if (res.permissionRequested) requestedShizuku = true
+                    if (res.success) {
+                        anyOk = true
+                        usedBackend = res.backend
+                    }
                 }
             }
             val nowFrozen = isPackagesFrozen(packages)
             tapHandler.post {
                 onDone(nowFrozen)
                 refreshAppsFromPanel()
+                val via = if (usedBackend == PrivilegedShellExecutor.Backend.SHIZUKU) " vía Shizuku" else ""
                 val msg = when {
-                    anyOk && nowFrozen -> "$label: congelado (0 RAM)"
-                    anyOk && !nowFrozen -> "$label: activado"
-                    else -> "No se pudo cambiar $label (verifica Root)"
+                    anyOk && nowFrozen -> "$label: congelado (0 RAM)$via"
+                    anyOk && !nowFrozen -> "$label: activado$via"
+                    requestedShizuku -> "Concede permiso en Shizuku y vuelve a intentarlo"
+                    else -> "No se pudo cambiar $label (requiere Root o Shizuku activo)"
                 }
                 Toast.makeText(this@SidebarService, msg, Toast.LENGTH_SHORT).show()
             }
