@@ -1137,19 +1137,12 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         var toolsMenuExpanded by remember { mutableStateOf(false) }
         var cacheSubmenuExpanded by remember { mutableStateOf(false) }
         var quickMenuExpanded by remember { mutableStateOf(false) }
+        var quickMenuLevel by remember { mutableStateOf(0) }
+        var refreshTrigger by remember { mutableStateOf(0) }
         var showPressesEnabled by remember {
             mutableStateOf(runCatching { android.provider.Settings.System.getInt(contentResolver, "show_touches", 0) == 1 }.getOrDefault(false))
         }
         var pencilEnabled by remember { mutableStateOf(PencilPreferences.enabled(this@SidebarService)) }
-        var playStoreEnabled by remember {
-            mutableStateOf(
-                runCatching {
-                    val state = packageManager.getApplicationEnabledSetting("com.android.vending")
-                    state != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
-                        state != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
-                }.getOrDefault(true)
-            )
-        }
         val headerButtonSize = ((config.panelWidthDp - 20f) / 5f).coerceIn(24f, 48f).dp
         val headerIconSize = (headerButtonSize.value * 0.54f).coerceIn(16f, 26f).dp
         var selectionMode by remember { mutableStateOf(false) }
@@ -1958,6 +1951,49 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             )
         }
         ShortcutActionsPopup(expanded, onDismiss, onSelect, entries)
+    }
+
+    private fun isPackagesFrozen(pkgs: List<String>): Boolean {
+        var foundInstalled = false
+        for (pkg in pkgs) {
+            val state = runCatching {
+                packageManager.getApplicationEnabledSetting(pkg)
+            }.getOrNull() ?: continue
+            foundInstalled = true
+            val isDisabled = state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+            if (!isDisabled) return false
+        }
+        return foundInstalled
+    }
+
+    private fun togglePackagesFrozen(label: String, pkgs: List<String>, freeze: Boolean, onDone: () -> Unit) {
+        val action = if (freeze) "disable-user" else "enable"
+        Thread {
+            var anyChanged = false
+            for (pkg in pkgs) {
+                val installed = runCatching {
+                    packageManager.getApplicationEnabledSetting(pkg)
+                    true
+                }.getOrDefault(false)
+                if (!installed) continue
+                val ok = runCatching {
+                    val proc = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm $action $pkg"))
+                    proc.waitFor() == 0
+                }.getOrDefault(false)
+                if (ok) anyChanged = true
+            }
+            tapHandler.post {
+                onDone()
+                if (anyChanged) refreshLaunchableApps()
+                val msg = when {
+                    anyChanged && freeze -> "$label congelado (0 RAM)."
+                    anyChanged && !freeze -> "$label activado."
+                    else -> "No se pudo cambiar $label (verifica Root o paquetes)."
+                }
+                Toast.makeText(this@SidebarService, msg, Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     @Composable
