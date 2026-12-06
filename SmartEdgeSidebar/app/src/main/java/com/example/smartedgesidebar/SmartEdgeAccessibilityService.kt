@@ -7,7 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -59,6 +62,8 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     private var overlayScroll: ScrollView? = null
     private var overlayBindings = mutableMapOf<String, ProgressRow>()
     private var overlayStatuses = mutableMapOf<String, ProgressStatus>()
+    private var touchDotOverlay: TouchDotOverlayView? = null
+    private val hideTouchDotRunnable = Runnable { touchDotOverlay?.hideDot() }
 
     private val appTimeout = Runnable {
         if (runMode == RunMode.FORCE_STOP) skipCurrentForceStop(alreadyStopped = false)
@@ -68,7 +73,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeService = this
-        setEventReception(enabled = false)
+        setEventReception(enabled = isTouchIndicatorEnabled(this))
         val request = synchronized(lock) {
             PendingRequest(pendingMode, pendingPackages, pendingReturnToCloseApps, pendingReturnToAppTools, pendingReturnToBackgroundApps, pendingLockScreenAfterClose)
         }
@@ -85,7 +90,11 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if ((!running && !isForceStoppingApps) || event == null) return
+        if (event == null) return
+        if (isTouchIndicatorEnabled(this)) {
+            handleTouchIndicatorEvent(event)
+        }
+        if (!running && !isForceStoppingApps) return
         if (isForceStoppingApps && runMode == RunMode.FORCE_STOP) {
             val root = rootInActiveWindow ?: return
             processForceStopScreen(root)
@@ -106,16 +115,23 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacksAndMessages(null)
         removeProgress()
         removeFullScreenOverlay()
+        removeTouchDotOverlay()
         if (activeService === this) activeService = null
         super.onDestroy()
     }
 
     private fun setEventReception(enabled: Boolean) {
         val info = runCatching { serviceInfo }.getOrNull() ?: AccessibilityServiceInfo()
-        info.eventTypes = if (enabled) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        } else {
-            0
+        val touchOn = isTouchIndicatorEnabled(this)
+        val touchMask = AccessibilityEvent.TYPE_VIEW_CLICKED or
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED or
+            AccessibilityEvent.TYPE_VIEW_SELECTED or
+            AccessibilityEvent.TYPE_VIEW_FOCUSED
+        info.eventTypes = when {
+            enabled && touchOn -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or touchMask
+            enabled -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            touchOn -> touchMask
+            else -> 0
         }
         info.packageNames = null
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
@@ -681,6 +697,55 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         progressText = null
     }
 
+    private fun handleTouchIndicatorEvent(event: AccessibilityEvent) {
+        val type = event.eventType
+        val isTouchEvent = type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
+            type == AccessibilityEvent.TYPE_VIEW_SELECTED ||
+            type == AccessibilityEvent.TYPE_VIEW_FOCUSED
+        if (!isTouchEvent) return
+        val source = event.source ?: return
+        val bounds = Rect()
+        source.getBoundsInScreen(bounds)
+        if (bounds.isEmpty) return
+        val cx = bounds.exactCenterX()
+        val cy = bounds.exactCenterY()
+        mainHandler.post {
+            ensureTouchDotOverlay()?.showDot(cx, cy)
+            mainHandler.removeCallbacks(hideTouchDotRunnable)
+            mainHandler.postDelayed(hideTouchDotRunnable, 380L)
+        }
+    }
+
+    private fun ensureTouchDotOverlay(): TouchDotOverlayView? {
+        touchDotOverlay?.let { return it }
+        val wm = windowManager ?: (getSystemService(Context.WINDOW_SERVICE) as WindowManager).also { windowManager = it }
+        val view = TouchDotOverlayView(this)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.LEFT }
+        return try {
+            wm.addView(view, params)
+            touchDotOverlay = view
+            view
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    private fun removeTouchDotOverlay() {
+        mainHandler.removeCallbacks(hideTouchDotRunnable)
+        touchDotOverlay?.let { view -> runCatching { windowManager?.removeView(view) } }
+        touchDotOverlay = null
+    }
+
     private fun removeFullScreenOverlay() {
         overlayRoot?.let { view -> runCatching { windowManager?.removeView(view) } }
         overlayRoot = null
@@ -855,6 +920,23 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             return completed
         }
 
+        private const val PREF_TOUCH_INDICATOR = "touch_indicator_overlay_enabled"
+
+        fun isTouchIndicatorEnabled(context: Context): Boolean =
+            context.getSharedPreferences("smart_edge_preferences", Context.MODE_PRIVATE)
+                .getBoolean(PREF_TOUCH_INDICATOR, false)
+
+        fun setTouchIndicatorEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences("smart_edge_preferences", Context.MODE_PRIVATE)
+                .edit().putBoolean(PREF_TOUCH_INDICATOR, enabled).apply()
+            activeService?.let { service ->
+                service.mainHandler.post {
+                    service.setEventReception(service.running)
+                    if (!enabled) service.removeTouchDotOverlay()
+                }
+            }
+        }
+
         fun isEnabled(context: Context): Boolean {
             val accessibilityEnabled = runCatching {
                 Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
@@ -987,6 +1069,42 @@ private data class PendingRequest(
     val lockScreenAfterClose: Boolean
 )
 private enum class RunMode { CACHE, FORCE_STOP }
+private class TouchDotOverlayView(context: Context) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xCCFFFFFF.toInt()
+    }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = 0x88222222.toInt()
+    }
+    private var dotX = -1f
+    private var dotY = -1f
+    private var visibleDot = false
+
+    fun showDot(x: Float, y: Float) {
+        dotX = x
+        dotY = y
+        visibleDot = true
+        invalidate()
+    }
+
+    fun hideDot() {
+        visibleDot = false
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!visibleDot || dotX < 0f || dotY < 0f) return
+        val radius = 14f * density
+        canvas.drawCircle(dotX, dotY, radius, fillPaint)
+        canvas.drawCircle(dotX, dotY, radius, strokePaint)
+    }
+}
+
 private enum class ProgressStatus { PENDING, PROCESSING, DONE, ALREADY_STOPPED, SKIPPED }
 enum class CacheCleanerGroup { USER, SYSTEM, ALL }
 private const val EXTRA_CLOSE_CANCELLED = "extra_close_cancelled"

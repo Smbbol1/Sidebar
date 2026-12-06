@@ -1296,7 +1296,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         var quickMenuLevel by remember { mutableStateOf(0) }
         var refreshTrigger by remember { mutableStateOf(0) }
         var showPressesEnabled by remember {
-            mutableStateOf(runCatching { android.provider.Settings.System.getInt(contentResolver, "show_touches", 0) == 1 }.getOrDefault(false))
+            mutableStateOf(SmartEdgeAccessibilityService.isTouchIndicatorEnabled(this@SidebarService))
         }
         var pencilEnabled by remember { mutableStateOf(PencilPreferences.enabled(this@SidebarService)) }
         val headerButtonSize = ((config.panelWidthDp - 20f) / 5f).coerceIn(24f, 48f).dp
@@ -1627,25 +1627,19 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             }
                         },
                         onTogglePresses = { enabled ->
-                            if (!android.provider.Settings.System.canWrite(this@SidebarService)) {
+                            if (enabled && !SmartEdgeAccessibilityService.isEnabled(this@SidebarService)) {
                                 quickMenuExpanded = false
                                 onClose()
-                                Toast.makeText(this@SidebarService, "Concede permiso para modificar ajustes del sistema y vuelve a activar Mostrar presiones.", Toast.LENGTH_LONG).show()
-                                runCatching {
-                                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }
+                                SmartEdgeAccessibilityService.setTouchIndicatorEnabled(this@SidebarService, true)
+                                SmartEdgeAccessibilityService.openAccessibilitySettings(this@SidebarService)
                             } else {
-                                val saved = runCatching {
-                                    android.provider.Settings.System.putInt(contentResolver, "show_touches", if (enabled) 1 else 0)
-                                }.getOrDefault(false)
-                                if (saved) {
-                                    showPressesEnabled = enabled
-                                    preferences.edit().putBoolean("show_system_touches_requested", enabled).apply()
-                                    Toast.makeText(this@SidebarService, if (enabled) "Mostrar presiones activado globalmente." else "Mostrar presiones desactivado globalmente.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(this@SidebarService, "Android no permitió cambiar Mostrar presiones.", Toast.LENGTH_LONG).show()
-                                }
+                                SmartEdgeAccessibilityService.setTouchIndicatorEnabled(this@SidebarService, enabled)
+                                showPressesEnabled = enabled
+                                Toast.makeText(
+                                    this@SidebarService,
+                                    if (enabled) "Mostrar presiones activado en toda la pantalla." else "Mostrar presiones desactivado.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                         onClosePanel = onClose
