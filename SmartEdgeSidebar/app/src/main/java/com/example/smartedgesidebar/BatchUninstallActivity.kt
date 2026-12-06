@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -53,19 +54,24 @@ private data class UninstallGridApp(
     val label: String,
     val icon: ImageBitmap,
     val totalTimeMs: Long,
-    val lastUsedMs: Long
+    val lastUsedMs: Long,
+    val firstInstallMs: Long,
+    val isSystemApp: Boolean
 )
 
 class BatchUninstallActivity : ComponentActivity() {
     private var apps by mutableStateOf<List<UninstallGridApp>>(emptyList())
     private var selectedPackages by mutableStateOf<Set<String>>(emptySet())
-    private var activeTab by mutableStateOf(0)
+    private var filterMode by mutableStateOf(0)
+    private var columnCount by mutableStateOf(3)
     private var searchQuery by mutableStateOf("")
     private var loading by mutableStateOf(true)
     private var usageGranted by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        columnCount = getSharedPreferences("smart_edge_preferences", Context.MODE_PRIVATE)
+            .getInt("batch_uninstall_columns", 3).coerceIn(1, 4)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF4EE2C0), background = Color(0xFF0E1116), surface = Color(0xFF171C24))) {
                 BatchUninstallScreen()
@@ -110,41 +116,59 @@ class BatchUninstallActivity : ComponentActivity() {
         val installed = runCatching { packageManager.getInstalledApplications(0) }.getOrDefault(emptyList())
         return installed.filter { info ->
             val pkg = info.packageName
-            val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
-                (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
-            !isSystem && pkg != packageName && !CloseAppsStore.isHardExcluded(this, pkg)
+            pkg != packageName && !CloseAppsStore.isHardExcluded(this, pkg) &&
+                packageManager.getLaunchIntentForPackage(pkg) != null
         }.map { info ->
             val pkg = info.packageName
+            val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val label = runCatching { packageManager.getApplicationLabel(info).toString() }.getOrDefault(pkg)
             val bmp = runCatching { info.loadIcon(packageManager).toBitmap(112, 112).asImageBitmap() }
                 .getOrElse { ImageBitmap(1, 1) }
+            val pkgInfo = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()
+            val installTime = pkgInfo?.firstInstallTime ?: 0L
             val st = statsMap[pkg]
-            UninstallGridApp(pkg, label, bmp, st?.totalTimeInForeground ?: 0L, st?.lastTimeUsed ?: 0L)
+            UninstallGridApp(pkg, label, bmp, st?.totalTimeInForeground ?: 0L, st?.lastTimeUsed ?: 0L, installTime, isSystem)
         }
     }
 
-    private fun formatUsageSubtitle(app: UninstallGridApp): String {
-        if (!usageGranted) return "Sin permiso uso"
-        if (app.totalTimeMs <= 0L) return "Sin uso"
-        val mins = app.totalTimeMs / 60000L
-        return when {
-            mins < 1L -> "< 1 min"
-            mins < 60L -> "$mins min"
-            else -> "${mins / 60L} h ${mins % 60L} m"
+    private fun formatAppSubtitle(app: UninstallGridApp): String {
+        return when (filterMode) {
+            1 -> if (!usageGranted) "Sin permiso" else if (app.totalTimeMs <= 0L) "Sin uso" else {
+                val mins = app.totalTimeMs / 60000L
+                when {
+                    mins < 1L -> "< 1 min"
+                    mins < 60L -> "$mins min"
+                    else -> "${mins / 60L} h ${mins % 60L} m"
+                }
+            }
+            2 -> if (app.firstInstallMs <= 0L) "" else {
+                val days = ((System.currentTimeMillis() - app.firstInstallMs) / 86400000L).coerceAtLeast(0L)
+                when {
+                    days == 0L -> "Hoy"
+                    days == 1L -> "Ayer"
+                    days < 30L -> "Hace $days d"
+                    else -> java.text.SimpleDateFormat("dd/MM/yy", java.util.Locale.getDefault()).format(java.util.Date(app.firstInstallMs))
+                }
+            }
+            3 -> "Sistema"
+            else -> ""
         }
     }
 
     @Composable
     private fun BatchUninstallScreen() {
-        val displayed = remember(apps, activeTab, searchQuery) {
+        var menuExpanded by remember { mutableStateOf(false) }
+        val filterTitles = listOf("Instaladas (A → Z)", "Instaladas (Menor uso)", "Instaladas (Más recientes)", "Apps del sistema")
+        val displayed = remember(apps, filterMode, searchQuery) {
             val q = searchQuery.trim().lowercase()
-            val filtered = if (q.isEmpty()) apps else apps.filter {
+            val byGroup = if (filterMode == 3) apps.filter { it.isSystemApp } else apps.filter { !it.isSystemApp }
+            val filtered = if (q.isEmpty()) byGroup else byGroup.filter {
                 it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
             }
-            if (activeTab == 0) {
-                filtered.sortedBy { it.label.lowercase() }
-            } else {
-                filtered.sortedWith(compareBy<UninstallGridApp> { it.totalTimeMs }.thenBy { it.lastUsedMs }.thenBy { it.label.lowercase() })
+            when (filterMode) {
+                1 -> filtered.sortedWith(compareBy<UninstallGridApp> { it.totalTimeMs }.thenBy { it.lastUsedMs }.thenBy { it.label.lowercase() })
+                2 -> filtered.sortedByDescending { it.firstInstallMs }
+                else -> filtered.sortedBy { it.label.lowercase() }
             }
         }
         Scaffold(
@@ -179,11 +203,48 @@ class BatchUninstallActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(12.dp)
                     )
-                    TabRow(selectedTabIndex = activeTab, containerColor = Color(0xFF141820), contentColor = Color(0xFF4EE2C0)) {
-                        Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Orden alfabético", fontSize = 13.sp) })
-                        Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Menor uso", fontSize = 13.sp) })
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { menuExpanded = true },
+                                border = BorderStroke(1.dp, Color(0xFF2D3542)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().height(38.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp)
+                            ) {
+                                Text(filterTitles[filterMode], color = Color(0xFF4EE2C0), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF4EE2C0))
+                            }
+                            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, containerColor = Color(0xFF1B212C)) {
+                                filterTitles.forEachIndexed { idx, title ->
+                                    DropdownMenuItem(
+                                        text = { Text(title, color = if (idx == filterMode) Color(0xFF4EE2C0) else Color.White, fontSize = 13.sp) },
+                                        onClick = { filterMode = idx; menuExpanded = false }
+                                    )
+                                }
+                            }
+                        }
+                        Row(Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFF1B212C)).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf(1, 2, 3, 4).forEach { cols ->
+                                val active = columnCount == cols
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (active) Color(0xFF4EE2C0) else Color.Transparent)
+                                        .clickable {
+                                            columnCount = cols
+                                            getSharedPreferences("smart_edge_preferences", Context.MODE_PRIVATE).edit().putInt("batch_uninstall_columns", cols).apply()
+                                        }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("${cols}c", color = if (active) Color(0xFF0E1116) else Color(0xFF9AA4B2), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
-                    if (activeTab == 1 && !usageGranted) {
+                    if (filterMode == 1 && !usageGranted) {
                         Row(
                             Modifier.fillMaxWidth().background(Color(0xFF262016)).padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -222,72 +283,82 @@ class BatchUninstallActivity : ComponentActivity() {
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+                    columns = GridCells.Fixed(columnCount),
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(displayed, key = { it.packageName }) { app ->
                         val isSelected = app.packageName in selectedPackages
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isSelected) Color(0x2E4EE2C0) else Color.Transparent)
-                                .border(
-                                    width = if (isSelected) 1.5.dp else 0.dp,
-                                    color = if (isSelected) Color(0xFF4EE2C0) else Color.Transparent,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable {
-                                    selectedPackages = if (isSelected) {
-                                        selectedPackages - app.packageName
-                                    } else {
-                                        selectedPackages + app.packageName
-                                    }
+                        val subtitle = formatAppSubtitle(app)
+                        val cardModifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) Color(0x2E4EE2C0) else Color(0xFF141820))
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) Color(0xFF4EE2C0) else Color(0xFF222834),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                selectedPackages = if (isSelected) selectedPackages - app.packageName else selectedPackages + app.packageName
+                            }
+                        if (columnCount == 1) {
+                            Row(
+                                modifier = cardModifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(app.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (subtitle.isNotEmpty()) "$subtitle · ${app.packageName}" else app.packageName,
+                                        color = Color(0xFF8A94A6), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box {
-                                Image(
-                                    bitmap = app.icon,
-                                    contentDescription = app.label,
-                                    modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp))
-                                )
                                 if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .align(Alignment.TopEnd)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF4EE2C0)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF0E1116), modifier = Modifier.size(14.dp))
+                                    Box(Modifier.size(22.dp).clip(CircleShape).background(Color(0xFF4EE2C0)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF0E1116), modifier = Modifier.size(15.dp))
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                text = app.label,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            if (activeTab == 1) {
+                        } else {
+                            Column(
+                                modifier = cardModifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box {
+                                    Image(
+                                        bitmap = app.icon,
+                                        contentDescription = app.label,
+                                        modifier = Modifier.size(if (columnCount == 2) 60.dp else 52.dp).clip(RoundedCornerShape(16.dp))
+                                    )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier.size(20.dp).align(Alignment.TopEnd).clip(CircleShape).background(Color(0xFF4EE2C0)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF0E1116), modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = formatUsageSubtitle(app),
-                                    color = Color(0xFF8A94A6),
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
+                                    text = app.label,
+                                    color = Color.White,
+                                    fontSize = if (columnCount == 2) 13.sp else 11.sp,
+                                    lineHeight = if (columnCount == 2) 16.sp else 13.sp,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
+                                if (subtitle.isNotEmpty()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(text = subtitle, color = Color(0xFF4EE2C0), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                }
                             }
                         }
                     }
