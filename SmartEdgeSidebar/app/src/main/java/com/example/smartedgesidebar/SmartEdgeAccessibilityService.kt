@@ -88,7 +88,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             when (request.mode) {
                 RunMode.CACHE -> startRun(request.packages)
                 RunMode.FORCE_STOP -> startForceStopRun(request.packages)
-                RunMode.CLEAN_UNINSTALL -> request.packages.firstOrNull()?.let { startCleanUninstallRun(it) }
+                RunMode.CLEAN_UNINSTALL -> startCleanUninstallRun(request.packages)
             }
         }
     }
@@ -301,28 +301,59 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     private fun nodeText(node: AccessibilityNodeInfo): String =
         normalize(node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() })
 
-    private fun startCleanUninstallRun(targetPackage: String) {
+    private fun startCleanUninstallRun(packages: List<String>) {
         mainHandler.post {
+            val valid = packages.distinct().filter {
+                !CloseAppsStore.isHardExcluded(this, it) && !isSettingsPackage(it) && getApplicationInfoOrNull(it) != null
+            }
+            if (valid.isEmpty()) {
+                clearPending()
+                setEventReception(false)
+                Toast.makeText(this, "No hay aplicaciones válidas para desinstalar.", Toast.LENGTH_SHORT).show()
+                return@post
+            }
             runMode = RunMode.CLEAN_UNINSTALL
             isForceStoppingApps = false
-            targets = listOf(targetPackage)
+            targets = valid
             currentIndex = 0
-            currentTarget = targetPackage
-            stage = 0
-            scrollAttempts = 0
+            stoppedPackages.clear()
+            overlayStatuses.clear()
             running = true
             synchronized(lock) { pendingPackages = targets; pendingMode = RunMode.CLEAN_UNINSTALL }
             setEventReception(enabled = true)
-            mainHandler.removeCallbacks(appTimeout)
-            mainHandler.postDelayed(appTimeout, 1800L)
-            val launched = runCatching {
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$targetPackage"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                startActivity(intent)
-                true
-            }.getOrDefault(false)
-            if (!launched) finishCleanUninstall(success = false)
+            if (returnToAppToolsAfterCache || targets.size > 1) {
+                showFullScreenProgress()
+                overlayHeader?.text = "Desinstalando aplicaciones"
+            }
+            launchNextCleanUninstall()
         }
+    }
+
+    private fun launchNextCleanUninstall() {
+        if (!running || runMode != RunMode.CLEAN_UNINSTALL || currentIndex >= targets.size) {
+            finishCleanUninstall(success = true)
+            return
+        }
+        currentTarget = targets[currentIndex]
+        stage = 0
+        scrollAttempts = 0
+        if (overlayRoot != null) {
+            val info = getApplicationInfoOrNull(currentTarget)
+            val label = info?.let { runCatching { packageManager.getApplicationLabel(it).toString() }.getOrDefault(currentTarget) } ?: currentTarget
+            overlayHeader?.text = "Desinstalando… ${currentIndex + 1} de ${targets.size}"
+            overlayCurrent?.text = label
+            overlayStatuses[currentTarget] = ProgressStatus.PROCESSING
+            updateOverlayRow(currentTarget)
+        }
+        mainHandler.removeCallbacks(appTimeout)
+        mainHandler.postDelayed(appTimeout, 1800L)
+        val launched = runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$currentTarget"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!launched) advanceCleanUninstall(uninstalled = false)
     }
 
     private fun resetCleanUninstallTimeout(ms: Long = 1600L) {
@@ -337,7 +368,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             1, 2 -> { performGlobalAction(GLOBAL_ACTION_BACK); stage = 4; resetCleanUninstallTimeout(1500L) }
             3 -> { stage = 4; resetCleanUninstallTimeout(1500L) }
             4 -> { launchSystemUninstallFallback() }
-            else -> finishCleanUninstall(success = getApplicationInfoOrNull(currentTarget) == null)
+            else -> advanceCleanUninstall(uninstalled = getApplicationInfoOrNull(currentTarget) == null)
         }
     }
 
@@ -350,28 +381,47 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             startActivity(intent)
             true
         }.getOrDefault(false)
-        if (!launched) finishCleanUninstall(success = false)
+        if (!launched) advanceCleanUninstall(uninstalled = false)
+    }
+
+    private fun advanceCleanUninstall(uninstalled: Boolean) {
+        mainHandler.removeCallbacks(appTimeout)
+        val pkg = currentTarget
+        val gone = uninstalled || (pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null)
+        if (gone && pkg.isNotBlank() && pkg !in stoppedPackages) stoppedPackages.add(pkg)
+        overlayStatuses[pkg] = if (gone) ProgressStatus.DONE else ProgressStatus.SKIPPED
+        updateOverlayRow(pkg)
+        currentIndex += 1
+        launchNextCleanUninstall()
     }
 
     private fun finishCleanUninstall(success: Boolean) {
         running = false
         isForceStoppingApps = false
         mainHandler.removeCallbacks(appTimeout)
+        val returnToBatch = returnToAppToolsAfterCache
+        returnToAppToolsAfterCache = false
         clearPending()
         setEventReception(enabled = false)
-        val pkg = currentTarget
-        if (pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null) {
+        removeFullScreenOverlay()
+        if (stoppedPackages.isNotEmpty()) {
             LaunchableAppsRepository.refresh(this) {}
-            Toast.makeText(this, "Aplicación desinstalada limpiamente.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "${stoppedPackages.size} aplicación(es) desinstalada(s) limpiamente.", Toast.LENGTH_SHORT).show()
         } else if (!success) {
             Toast.makeText(this, "No se pudo completar la desinstalación automática.", Toast.LENGTH_SHORT).show()
+        }
+        if (returnToBatch) {
+            runCatching {
+                startActivity(Intent(this, BatchUninstallActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }
         }
     }
 
     private fun processCleanUninstallScreen(root: AccessibilityNodeInfo) {
         if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
         if (currentTarget.isNotBlank() && getApplicationInfoOrNull(currentTarget) == null) {
-            finishCleanUninstall(success = true)
+            advanceCleanUninstall(uninstalled = true)
             return
         }
         val nodes = collectNodes(root)
@@ -460,7 +510,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
                         (n.isClickable || n.parent?.isClickable == true)
                 }
                 if (confirmUninstall != null && clickNodeOrParent(confirmUninstall)) {
-                    mainHandler.postDelayed({ finishCleanUninstall(success = true) }, 900L)
+                    mainHandler.postDelayed({ advanceCleanUninstall(uninstalled = true) }, 900L)
                 }
             }
         }
@@ -1130,6 +1180,36 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (error: Exception) {
                 CrashDiagnostics.record(context, "Abrir ajustes de Accesibilidad", error)
+            }
+        }
+
+        fun startCleanUninstallBatch(context: Context, targetPackages: List<String>) {
+            val valid = targetPackages.distinct().filter {
+                it.isNotBlank() && !CloseAppsStore.isHardExcluded(context, it) && !isSettingsPackage(it)
+            }
+            if (valid.isEmpty()) {
+                Toast.makeText(context, "No hay aplicaciones válidas seleccionadas.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            synchronized(lock) {
+                pendingPackages = valid
+                pendingMode = RunMode.CLEAN_UNINSTALL
+                pendingReturnToCloseApps = false
+                pendingReturnToAppTools = true
+                pendingReturnToBackgroundApps = false
+                pendingLockScreenAfterClose = false
+            }
+            val service = activeService
+            if (service != null) {
+                service.returnToAppToolsAfterCache = true
+                service.startCleanUninstallRun(valid)
+            } else {
+                Toast.makeText(context, "Activa Smart Edge en Accesibilidad para iniciar la desinstalación automática.", Toast.LENGTH_LONG).show()
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure {
+                    synchronized(lock) { pendingPackages = emptyList() }
+                }
             }
         }
 

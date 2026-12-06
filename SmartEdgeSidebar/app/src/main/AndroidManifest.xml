@@ -63,6 +63,11 @@
             android:exported="false" />
 
         <activity
+            android:name=".BatchUninstallActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
+        <activity
             android:name=".AuditAppsActivity"
             android:exported="false" />
 

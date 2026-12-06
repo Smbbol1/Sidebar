@@ -2184,6 +2184,17 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             Spacer(Modifier.width(12.dp)); Text("Apps congeladas", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
+                        Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable {
+                            onDismiss()
+                            onClosePanel()
+                            runCatching {
+                                startActivity(Intent(this@SidebarService, BatchUninstallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFF4EE2C0), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp)); Text("Desinstalar", color = Color(0xFFF1F5F9), fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(">", color = Color(0xFFD7DEE7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).height(1.dp).background(Color(0xFF333A45)))
                         Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { onDismiss(); onClosePanel() }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFFD7DEE7), modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp)); Text("Cerrar panel", color = Color(0xFFF1F5F9), fontSize = 13.sp)
