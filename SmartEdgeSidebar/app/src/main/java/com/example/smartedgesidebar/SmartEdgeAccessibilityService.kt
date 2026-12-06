@@ -301,9 +301,6 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     private fun nodeText(node: AccessibilityNodeInfo): String =
         normalize(node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() })
 
-    private fun getApplicationInfoOrNull(pkg: String): android.content.pm.ApplicationInfo? =
-        runCatching { packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
-
     private fun startCleanUninstallRun(packages: List<String>) {
         mainHandler.post {
             val valid = packages.distinct().filter {
