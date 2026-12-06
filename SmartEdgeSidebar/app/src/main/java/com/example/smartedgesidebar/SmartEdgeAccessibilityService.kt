@@ -346,16 +346,6 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         }
         currentTarget = targets[currentIndex]
         scrollAttempts = 0
-        if (hasActiveDeviceAdmin(currentTarget)) {
-            stage = -1
-            mainHandler.removeCallbacks(appTimeout)
-            mainHandler.postDelayed(appTimeout, 2500L)
-            runCatching {
-                startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-            }.onFailure { stage = 0 }
-            if (stage == -1) return
-        }
-        stage = 0
         if (overlayRoot != null) {
             val info = getApplicationInfoOrNull(currentTarget)
             val label = info?.let { runCatching { packageManager.getApplicationLabel(it).toString() }.getOrDefault(currentTarget) } ?: currentTarget
@@ -364,36 +354,67 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             overlayStatuses[currentTarget] = ProgressStatus.PROCESSING
             updateOverlayRow(currentTarget)
         }
-        mainHandler.removeCallbacks(appTimeout)
-        mainHandler.postDelayed(appTimeout, 1800L)
+        val pkgToRemove = currentTarget
+        Thread {
+            val shellRes = PrivilegedShellExecutor.execute("pm uninstall --user 0 $pkgToRemove", requestShizukuIfNeeded = false)
+            mainHandler.post {
+                if (!running || runMode != RunMode.CLEAN_UNINSTALL || currentTarget != pkgToRemove) return@post
+                if (shellRes.success || isAppRemovedOrDisabled(pkgToRemove)) {
+                    advanceCleanUninstall(uninstalled = true)
+                } else {
+                    launchCleanUninstallViaUi()
+                }
+            }
+        }.start()
+    }
+
+    private fun launchCleanUninstallViaUi() {
+        if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
+        if (hasActiveDeviceAdmin(currentTarget)) {
+            stage = -1
+            resetCleanUninstallTimeout(3200L)
+            runCatching {
+                startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }.onFailure { stage = 0 }
+            if (stage == -1) return
+        }
+        stage = 0
+        resetCleanUninstallTimeout(3500L)
         val launched = runCatching {
             val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$currentTarget"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             startActivity(intent)
             true
         }.getOrDefault(false)
-        if (!launched) advanceCleanUninstall(uninstalled = false)
+        if (!launched) launchSystemUninstallFallback()
     }
 
-    private fun resetCleanUninstallTimeout(ms: Long = 1600L) {
+    private fun resetCleanUninstallTimeout(ms: Long = 3200L) {
         mainHandler.removeCallbacks(appTimeout)
         mainHandler.postDelayed(appTimeout, ms)
     }
 
     private fun handleCleanUninstallTimeout() {
         if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
+        if (isAppRemovedOrDisabled(currentTarget)) {
+            advanceCleanUninstall(uninstalled = true)
+            return
+        }
         when (stage) {
             -1 -> {
                 stage = 0
-                resetCleanUninstallTimeout(1800L)
+                resetCleanUninstallTimeout(3500L)
                 runCatching {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$currentTarget"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                 }
             }
-            0 -> { stage = 4; resetCleanUninstallTimeout(1500L) }
-            1, 2 -> { performGlobalAction(GLOBAL_ACTION_BACK); stage = 4; resetCleanUninstallTimeout(1500L) }
-            3 -> { stage = 4; resetCleanUninstallTimeout(1500L) }
+            0 -> { stage = 4; resetCleanUninstallTimeout(2800L) }
+            1, 2, 3 -> {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                stage = 4
+                resetCleanUninstallTimeout(2800L)
+            }
             4 -> { launchSystemUninstallFallback() }
             else -> advanceCleanUninstall(uninstalled = isAppRemovedOrDisabled(currentTarget))
         }
@@ -407,7 +428,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
 
     private fun launchSystemUninstallFallback() {
         stage = 5
-        resetCleanUninstallTimeout(2500L)
+        resetCleanUninstallTimeout(4500L)
         val launched = runCatching {
             val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$currentTarget"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -421,7 +442,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
         val pkg = currentTarget
         val gone = isAppRemovedOrDisabled(pkg)
-        if (!gone && attempt < 10) {
+        if (!gone && attempt < 14) {
             mainHandler.postDelayed({ verifyAndAdvanceCleanUninstall(attempt + 1) }, 350L)
             return
         }
@@ -482,7 +503,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             -1 -> {
                 if (!hasActiveDeviceAdmin(currentTarget)) {
                     stage = 0
-                    resetCleanUninstallTimeout(1800L)
+                    resetCleanUninstallTimeout(3500L)
                     runCatching {
                         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$currentTarget"))
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
@@ -551,32 +572,36 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
                 }
             }
             3 -> {
-                val onMainInfo = findLabel(nodes, FORCE_STOP_LABELS) != null || findLabel(nodes, UNINSTALL_LABELS) != null
+                val onMainInfo = findLabel(nodes, FORCE_STOP_LABELS) != null ||
+                    findLabel(nodes, UNINSTALL_LABELS) != null ||
+                    findLabel(nodes, DISABLE_LABELS) != null
                 if (onMainInfo) {
                     stage = 4
                     processCleanUninstallScreen(root)
+                } else if (findLabel(nodes, CLEAR_DATA_LABELS) != null || findLabel(nodes, CACHE_LABELS) != null) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
                 }
             }
             4 -> {
                 val fullText = nodes.mapNotNull { nodeText(it).takeIf { s -> s.isNotBlank() } }.joinToString(" ")
                 if (containsForceStopWarning(fullText) && button1 != null) {
                     clickNodeOrParent(button1)
-                    resetCleanUninstallTimeout(1500L)
+                    resetCleanUninstallTimeout(2500L)
                     return
                 }
                 val forceNode = nodes.firstOrNull { isForceStopLabel(nodeText(it)) }
                 if (forceNode != null && forceNode.isEnabled && clickNodeOrParent(forceNode)) {
-                    resetCleanUninstallTimeout(1500L)
+                    resetCleanUninstallTimeout(2500L)
                     return
                 }
                 val uninstallNode = findLabel(nodes, UNINSTALL_LABELS)
                 val disableNode = findLabel(nodes, DISABLE_LABELS)
                 if (uninstallNode != null && uninstallNode.isEnabled && clickNodeOrParent(uninstallNode)) {
                     stage = 5
-                    resetCleanUninstallTimeout(2200L)
+                    resetCleanUninstallTimeout(4500L)
                 } else if (disableNode != null && disableNode.isEnabled && clickNodeOrParent(disableNode)) {
                     stage = 5
-                    resetCleanUninstallTimeout(2200L)
+                    resetCleanUninstallTimeout(4500L)
                 } else if (uninstallNode == null && forceNode != null && !forceNode.isEnabled) {
                     launchSystemUninstallFallback()
                 }
@@ -584,12 +609,12 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             5 -> {
                 val confirmUninstall = button1 ?: nodes.firstOrNull { n ->
                     val t = nodeText(n)
-                    n.isEnabled && (t in ACCEPT_LABELS || t == "desinstalar" || t == "uninstall") &&
+                    n.isEnabled && (t in ACCEPT_LABELS || t == "desinstalar" || t == "uninstall" || t == "desactivar" || t == "disable") &&
                         (n.isClickable || n.parent?.isClickable == true)
                 }
                 if (confirmUninstall != null && clickNodeOrParent(confirmUninstall)) {
-                    resetCleanUninstallTimeout(3800L)
-                    mainHandler.postDelayed({ verifyAndAdvanceCleanUninstall(0) }, 650L)
+                    resetCleanUninstallTimeout(5000L)
+                    mainHandler.postDelayed({ verifyAndAdvanceCleanUninstall(0) }, 500L)
                 }
             }
         }
