@@ -329,14 +329,33 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun hasActiveDeviceAdmin(pkg: String): Boolean {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager ?: return false
+        return dpm.activeAdmins?.any { it.packageName == pkg } == true
+    }
+
+    private fun isSystemOrPreinstalled(pkg: String): Boolean {
+        val info = getApplicationInfoOrNull(pkg) ?: return false
+        return (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+    }
+
     private fun launchNextCleanUninstall() {
         if (!running || runMode != RunMode.CLEAN_UNINSTALL || currentIndex >= targets.size) {
             finishCleanUninstall(success = true)
             return
         }
         currentTarget = targets[currentIndex]
-        stage = 0
         scrollAttempts = 0
+        if (hasActiveDeviceAdmin(currentTarget)) {
+            stage = -1
+            mainHandler.removeCallbacks(appTimeout)
+            mainHandler.postDelayed(appTimeout, 2500L)
+            runCatching {
+                startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }.onFailure { stage = 0 }
+            if (stage == -1) return
+        }
+        stage = 0
         if (overlayRoot != null) {
             val info = getApplicationInfoOrNull(currentTarget)
             val label = info?.let { runCatching { packageManager.getApplicationLabel(it).toString() }.getOrDefault(currentTarget) } ?: currentTarget
@@ -364,12 +383,26 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     private fun handleCleanUninstallTimeout() {
         if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
         when (stage) {
+            -1 -> {
+                stage = 0
+                resetCleanUninstallTimeout(1800L)
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$currentTarget"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                }
+            }
             0 -> { stage = 4; resetCleanUninstallTimeout(1500L) }
             1, 2 -> { performGlobalAction(GLOBAL_ACTION_BACK); stage = 4; resetCleanUninstallTimeout(1500L) }
             3 -> { stage = 4; resetCleanUninstallTimeout(1500L) }
             4 -> { launchSystemUninstallFallback() }
-            else -> advanceCleanUninstall(uninstalled = getApplicationInfoOrNull(currentTarget) == null)
+            else -> advanceCleanUninstall(uninstalled = isAppRemovedOrDisabled(currentTarget))
         }
+    }
+
+    private fun isAppRemovedOrDisabled(pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        val info = getApplicationInfoOrNull(pkg) ?: return true
+        return !info.enabled
     }
 
     private fun launchSystemUninstallFallback() {
@@ -387,7 +420,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     private fun verifyAndAdvanceCleanUninstall(attempt: Int = 0) {
         if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
         val pkg = currentTarget
-        val gone = pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null
+        val gone = isAppRemovedOrDisabled(pkg)
         if (!gone && attempt < 10) {
             mainHandler.postDelayed({ verifyAndAdvanceCleanUninstall(attempt + 1) }, 350L)
             return
@@ -398,7 +431,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     private fun advanceCleanUninstall(uninstalled: Boolean) {
         mainHandler.removeCallbacks(appTimeout)
         val pkg = currentTarget
-        val gone = pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null
+        val gone = uninstalled || isAppRemovedOrDisabled(pkg)
         if (gone && pkg.isNotBlank() && pkg !in stoppedPackages) stoppedPackages.add(pkg)
         overlayStatuses[pkg] = if (gone) ProgressStatus.DONE else ProgressStatus.SKIPPED
         updateOverlayRow(pkg)
@@ -419,7 +452,12 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             LaunchableAppsRepository.refresh(this) {}
             Toast.makeText(this, "${stoppedPackages.size} aplicación(es) desinstalada(s) limpiamente.", Toast.LENGTH_SHORT).show()
         } else if (!success) {
-            Toast.makeText(this, "No se pudo completar la desinstalación automática.", Toast.LENGTH_SHORT).show()
+            val reason = when {
+                hasActiveDeviceAdmin(currentTarget) -> "Bloqueada: tiene Administrador de dispositivos activo."
+                isSystemOrPreinstalled(currentTarget) -> "App protegida del sistema / Knox (no desinstalable sin ADB)."
+                else -> "Android bloqueó la desinstalación de esta aplicación."
+            }
+            Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
         }
         if (returnToBatch) {
             runCatching {
@@ -431,7 +469,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
 
     private fun processCleanUninstallScreen(root: AccessibilityNodeInfo) {
         if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
-        if (currentTarget.isNotBlank() && getApplicationInfoOrNull(currentTarget) == null) {
+        if (isAppRemovedOrDisabled(currentTarget)) {
             advanceCleanUninstall(uninstalled = true)
             return
         }
@@ -441,6 +479,31 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             n.isEnabled && (id.endsWith("/button1") || id.endsWith(":id/button1") || id == "android:id/button1")
         }
         when (stage) {
+            -1 -> {
+                if (!hasActiveDeviceAdmin(currentTarget)) {
+                    stage = 0
+                    resetCleanUninstallTimeout(1800L)
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$currentTarget"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    }
+                    return
+                }
+                val appLabel = getApplicationInfoOrNull(currentTarget)
+                    ?.let { runCatching { packageManager.getApplicationLabel(it).toString() }.getOrNull() }
+                    ?.let { normalize(it) }.orEmpty()
+                val adminMenu = nodes.firstOrNull { n ->
+                    val t = nodeText(n)
+                    t.contains("administracion de dispositivos") || t.contains("device admin") ||
+                        (appLabel.isNotBlank() && t.contains(appLabel))
+                }
+                val deactBtn = findLabel(nodes, DEACTIVATE_ADMIN_LABELS) ?: button1
+                if (deactBtn != null && deactBtn.isEnabled && clickNodeOrParent(deactBtn)) {
+                    resetCleanUninstallTimeout(2000L)
+                } else if (adminMenu != null && clickNodeOrParent(adminMenu)) {
+                    resetCleanUninstallTimeout(2000L)
+                }
+            }
             0 -> {
                 val storage = nodes.firstOrNull { n ->
                     val t = nodeText(n)
@@ -507,7 +570,11 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
                     return
                 }
                 val uninstallNode = findLabel(nodes, UNINSTALL_LABELS)
+                val disableNode = findLabel(nodes, DISABLE_LABELS)
                 if (uninstallNode != null && uninstallNode.isEnabled && clickNodeOrParent(uninstallNode)) {
+                    stage = 5
+                    resetCleanUninstallTimeout(2200L)
+                } else if (disableNode != null && disableNode.isEnabled && clickNodeOrParent(disableNode)) {
                     stage = 5
                     resetCleanUninstallTimeout(2200L)
                 } else if (uninstallNode == null && forceNode != null && !forceNode.isEnabled) {
@@ -1032,6 +1099,8 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         private val CACHE_LABELS = setOf("clear cache", "limpiar cache", "eliminar cache", "borrar cache")
         private val CLEAR_DATA_LABELS = setOf("clear data", "limpiar datos", "eliminar datos", "borrar datos", "borrar almacenamiento", "clear storage")
         private val UNINSTALL_LABELS = setOf("uninstall", "desinstalar", "desinstalar actualizaciones")
+        private val DISABLE_LABELS = setOf("disable", "desactivar", "inhabilitar", "desactivar aplicación", "inhabilitar aplicación")
+        private val DEACTIVATE_ADMIN_LABELS = setOf("deactivate", "desactivar", "eliminar administrador activo", "deactivate this device admin app", "desactivar esta aplicación de administración")
         private val STORAGE_LABELS = setOf("storage", "almacenamiento", "storage & cache", "almacenamiento y cache")
         private val ACCEPT_LABELS = setOf("ok", "aceptar", "accept")
         private val FORCE_STOP_LABELS = setOf(

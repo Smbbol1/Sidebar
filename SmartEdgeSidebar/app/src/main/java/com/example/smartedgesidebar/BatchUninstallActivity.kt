@@ -147,7 +147,7 @@ class BatchUninstallActivity : ComponentActivity() {
         val installed = runCatching { packageManager.getInstalledApplications(0) }.getOrDefault(emptyList())
         return installed.filter { info ->
             val pkg = info.packageName
-            pkg != packageName && !CloseAppsStore.isHardExcluded(this, pkg) &&
+            info.enabled && pkg != packageName && !CloseAppsStore.isHardExcluded(this, pkg) &&
                 packageManager.getLaunchIntentForPackage(pkg) != null
         }.map { info ->
             val pkg = info.packageName
