@@ -66,8 +66,11 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
     private val hideTouchDotRunnable = Runnable { touchDotOverlay?.hideDot() }
 
     private val appTimeout = Runnable {
-        if (runMode == RunMode.FORCE_STOP) skipCurrentForceStop(alreadyStopped = false)
-        else finishCurrentApp()
+        when (runMode) {
+            RunMode.FORCE_STOP -> skipCurrentForceStop(alreadyStopped = false)
+            RunMode.CLEAN_UNINSTALL -> handleCleanUninstallTimeout()
+            else -> finishCurrentApp()
+        }
     }
 
     override fun onServiceConnected() {
@@ -85,6 +88,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             when (request.mode) {
                 RunMode.CACHE -> startRun(request.packages)
                 RunMode.FORCE_STOP -> startForceStopRun(request.packages)
+                RunMode.CLEAN_UNINSTALL -> request.packages.firstOrNull()?.let { startCleanUninstallRun(it) }
             }
         }
     }
@@ -95,6 +99,11 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             handleTouchIndicatorEvent(event)
         }
         if (!running && !isForceStoppingApps) return
+        if (runMode == RunMode.CLEAN_UNINSTALL) {
+            val root = rootInActiveWindow ?: return
+            processCleanUninstallScreen(root)
+            return
+        }
         if (isForceStoppingApps && runMode == RunMode.FORCE_STOP) {
             val root = rootInActiveWindow ?: return
             processForceStopScreen(root)
@@ -291,6 +300,171 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
 
     private fun nodeText(node: AccessibilityNodeInfo): String =
         normalize(node.text?.toString().orEmpty().ifBlank { node.contentDescription?.toString().orEmpty() })
+
+    private fun startCleanUninstallRun(targetPackage: String) {
+        mainHandler.post {
+            runMode = RunMode.CLEAN_UNINSTALL
+            isForceStoppingApps = false
+            targets = listOf(targetPackage)
+            currentIndex = 0
+            currentTarget = targetPackage
+            stage = 0
+            scrollAttempts = 0
+            running = true
+            synchronized(lock) { pendingPackages = targets; pendingMode = RunMode.CLEAN_UNINSTALL }
+            setEventReception(enabled = true)
+            mainHandler.removeCallbacks(appTimeout)
+            mainHandler.postDelayed(appTimeout, 1800L)
+            val launched = runCatching {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$targetPackage"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (!launched) finishCleanUninstall(success = false)
+        }
+    }
+
+    private fun resetCleanUninstallTimeout(ms: Long = 1600L) {
+        mainHandler.removeCallbacks(appTimeout)
+        mainHandler.postDelayed(appTimeout, ms)
+    }
+
+    private fun handleCleanUninstallTimeout() {
+        if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
+        when (stage) {
+            0 -> { stage = 4; resetCleanUninstallTimeout(1500L) }
+            1, 2 -> { performGlobalAction(GLOBAL_ACTION_BACK); stage = 4; resetCleanUninstallTimeout(1500L) }
+            3 -> { stage = 4; resetCleanUninstallTimeout(1500L) }
+            4 -> { launchSystemUninstallFallback() }
+            else -> finishCleanUninstall(success = getApplicationInfoOrNull(currentTarget) == null)
+        }
+    }
+
+    private fun launchSystemUninstallFallback() {
+        stage = 5
+        resetCleanUninstallTimeout(2500L)
+        val launched = runCatching {
+            val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$currentTarget"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!launched) finishCleanUninstall(success = false)
+    }
+
+    private fun finishCleanUninstall(success: Boolean) {
+        running = false
+        isForceStoppingApps = false
+        mainHandler.removeCallbacks(appTimeout)
+        clearPending()
+        setEventReception(enabled = false)
+        val pkg = currentTarget
+        if (pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null) {
+            LaunchableAppsRepository.refresh(this) {}
+            Toast.makeText(this, "Aplicación desinstalada limpiamente.", Toast.LENGTH_SHORT).show()
+        } else if (!success) {
+            Toast.makeText(this, "No se pudo completar la desinstalación automática.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun processCleanUninstallScreen(root: AccessibilityNodeInfo) {
+        if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
+        if (currentTarget.isNotBlank() && getApplicationInfoOrNull(currentTarget) == null) {
+            finishCleanUninstall(success = true)
+            return
+        }
+        val nodes = collectNodes(root)
+        val button1 = nodes.firstOrNull { n ->
+            val id = n.viewIdResourceName.orEmpty()
+            n.isEnabled && (id.endsWith("/button1") || id.endsWith(":id/button1") || id == "android:id/button1")
+        }
+        when (stage) {
+            0 -> {
+                val storage = nodes.firstOrNull { n ->
+                    val t = nodeText(n)
+                    STORAGE_LABELS.any { lbl -> t == lbl || t.contains(lbl) }
+                }
+                if (storage != null && clickNodeOrParent(storage)) {
+                    stage = 1
+                    resetCleanUninstallTimeout(1500L)
+                } else if (scrollAttempts < 3) {
+                    nodes.firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    scrollAttempts += 1
+                }
+            }
+            1 -> {
+                val cacheNode = findLabel(nodes, CACHE_LABELS)
+                if (cacheNode != null && cacheNode.isEnabled) {
+                    clickNodeOrParent(cacheNode)
+                }
+                val dataNode = findLabel(nodes, CLEAR_DATA_LABELS)
+                if (dataNode != null) {
+                    if (dataNode.isEnabled && clickNodeOrParent(dataNode)) {
+                        stage = 2
+                        resetCleanUninstallTimeout(1500L)
+                    } else if (!dataNode.isEnabled) {
+                        stage = 3
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        resetCleanUninstallTimeout(1400L)
+                    }
+                }
+            }
+            2 -> {
+                val confirm = button1 ?: nodes.firstOrNull { n ->
+                    val t = nodeText(n)
+                    n.isEnabled && (t in ACCEPT_LABELS || t == "eliminar" || t == "borrar" || t == "delete") &&
+                        (n.isClickable || n.parent?.isClickable == true)
+                }
+                if (confirm != null && clickNodeOrParent(confirm)) {
+                    stage = 3
+                    mainHandler.postDelayed({
+                        if (running && runMode == RunMode.CLEAN_UNINSTALL && stage == 3) {
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        }
+                    }, 350L)
+                    resetCleanUninstallTimeout(1500L)
+                }
+            }
+            3 -> {
+                val onMainInfo = findLabel(nodes, FORCE_STOP_LABELS) != null || findLabel(nodes, UNINSTALL_LABELS) != null
+                if (onMainInfo) {
+                    stage = 4
+                    processCleanUninstallScreen(root)
+                }
+            }
+            4 -> {
+                val fullText = nodes.mapNotNull { nodeText(it).takeIf { s -> s.isNotBlank() } }.joinToString(" ")
+                if (containsForceStopWarning(fullText) && button1 != null) {
+                    clickNodeOrParent(button1)
+                    resetCleanUninstallTimeout(1500L)
+                    return
+                }
+                val forceNode = nodes.firstOrNull { isForceStopLabel(nodeText(it)) }
+                if (forceNode != null && forceNode.isEnabled && clickNodeOrParent(forceNode)) {
+                    resetCleanUninstallTimeout(1500L)
+                    return
+                }
+                val uninstallNode = findLabel(nodes, UNINSTALL_LABELS)
+                if (uninstallNode != null && uninstallNode.isEnabled && clickNodeOrParent(uninstallNode)) {
+                    stage = 5
+                    resetCleanUninstallTimeout(2200L)
+                } else if (uninstallNode == null && forceNode != null && !forceNode.isEnabled) {
+                    launchSystemUninstallFallback()
+                }
+            }
+            5 -> {
+                val confirmUninstall = button1 ?: nodes.firstOrNull { n ->
+                    val t = nodeText(n)
+                    n.isEnabled && (t in ACCEPT_LABELS || t == "desinstalar" || t == "uninstall") &&
+                        (n.isClickable || n.parent?.isClickable == true)
+                }
+                if (confirmUninstall != null && clickNodeOrParent(confirmUninstall)) {
+                    mainHandler.postDelayed({ finishCleanUninstall(success = true) }, 900L)
+                }
+            }
+        }
+    }
 
     private fun skipCurrentForceStop(alreadyStopped: Boolean) {
         if (!running || runMode != RunMode.FORCE_STOP) return
@@ -794,7 +968,8 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         @Volatile private var pendingLockScreenAfterClose = false
 
         private val CACHE_LABELS = setOf("clear cache", "limpiar cache", "eliminar cache", "borrar cache")
-        private val CLEAR_DATA_LABELS = setOf("clear data", "limpiar datos")
+        private val CLEAR_DATA_LABELS = setOf("clear data", "limpiar datos", "eliminar datos", "borrar datos", "borrar almacenamiento", "clear storage")
+        private val UNINSTALL_LABELS = setOf("uninstall", "desinstalar", "desinstalar actualizaciones")
         private val STORAGE_LABELS = setOf("storage", "almacenamiento", "storage & cache", "almacenamiento y cache")
         private val ACCEPT_LABELS = setOf("ok", "aceptar", "accept")
         private val FORCE_STOP_LABELS = setOf(
@@ -958,6 +1133,32 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             }
         }
 
+        fun startCleanUninstall(context: Context, targetPackage: String) {
+            if (targetPackage.isBlank() || CloseAppsStore.isHardExcluded(context, targetPackage) || isSettingsPackage(targetPackage)) {
+                Toast.makeText(context, "Esta aplicación no se puede desinstalar.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            synchronized(lock) {
+                pendingPackages = listOf(targetPackage)
+                pendingMode = RunMode.CLEAN_UNINSTALL
+                pendingReturnToCloseApps = false
+                pendingReturnToAppTools = false
+                pendingReturnToBackgroundApps = false
+                pendingLockScreenAfterClose = false
+            }
+            val service = activeService
+            if (service != null) {
+                service.startCleanUninstallRun(targetPackage)
+            } else {
+                Toast.makeText(context, "Activa Smart Edge en Accesibilidad para iniciar la desinstalación limpia automática.", Toast.LENGTH_LONG).show()
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure {
+                    synchronized(lock) { pendingPackages = emptyList() }
+                }
+            }
+        }
+
         fun start(context: Context, group: CacheCleanerGroup) {
             val installed = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1068,7 +1269,7 @@ private data class PendingRequest(
     val returnToBackgroundApps: Boolean,
     val lockScreenAfterClose: Boolean
 )
-private enum class RunMode { CACHE, FORCE_STOP }
+private enum class RunMode { CACHE, FORCE_STOP, CLEAN_UNINSTALL }
 private class TouchDotOverlayView(context: Context) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

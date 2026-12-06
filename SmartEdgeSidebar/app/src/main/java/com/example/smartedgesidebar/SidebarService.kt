@@ -1053,6 +1053,19 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         startActivity(intent)
     }
 
+    private fun uninstallAppCleanly(packageName: String) {
+        val info = runCatching { packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+        val isSystem = info != null &&
+            (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
+            (info.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+        if (isSystem || packageName == this.packageName) {
+            Toast.makeText(this, "Esta aplicación del sistema no se puede desinstalar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        removePanel()
+        SmartEdgeAccessibilityService.startCleanUninstall(this, packageName)
+    }
+
     /** Requests split/freeform using the hidden windowing-mode hook when exposed by the ROM.
      * Split-screen also uses Android's public adjacent-task flag as a supported fallback.
      */
@@ -1765,6 +1778,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                                     onAppInfo = { onAppInfo(app.packageName) },
                                     onRename = { onRequestRename(app.packageName, app.label) },
                                     onHide = { onHideApp(app.packageName) },
+                                    onUninstall = { uninstallAppCleanly(app.packageName) },
                                     onSplit = { onLaunchWindowed(app.packageName, false) },
                                     onFreeform = { onLaunchWindowed(app.packageName, true) },
                                     onSelectMode = {
@@ -1852,6 +1866,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                                         if (favoriteMode) onRemoveFavorite(app.packageName)
                                         else onHideApp(app.packageName)
                                     },
+                                    onUninstall = { uninstallAppCleanly(app.packageName) },
                                     onSplit = { onLaunchWindowed(app.packageName, false) },
                                     onFreeform = { onLaunchWindowed(app.packageName, true) },
                                     onSelectMode = {
@@ -1891,6 +1906,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         onAppInfo: () -> Unit,
         onRename: () -> Unit,
         onHide: () -> Unit,
+        onUninstall: () -> Unit,
         onSplit: () -> Unit,
         onFreeform: () -> Unit,
         onSelectMode: () -> Unit
@@ -1927,6 +1943,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                 onAppInfo = onAppInfo,
                 onRename = onRename,
                 onHide = onHide,
+                onUninstall = onUninstall,
                 onSplit = onSplit,
                 onFreeform = onFreeform,
                 onSelectMode = onSelectMode
@@ -1959,6 +1976,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         onAppInfo: () -> Unit,
         onRename: () -> Unit,
         onHide: () -> Unit,
+        onUninstall: () -> Unit,
         onSplit: () -> Unit,
         onFreeform: () -> Unit,
         onSelectMode: () -> Unit
@@ -2030,6 +2048,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                 onAppInfo = onAppInfo,
                 onRename = onRename,
                 onHide = onHide,
+                onUninstall = onUninstall,
                 onSplit = onSplit,
                 onFreeform = onFreeform,
                 onSelectMode = onSelectMode
@@ -2351,6 +2370,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         onAppInfo: () -> Unit,
         onRename: () -> Unit,
         onHide: () -> Unit,
+        onUninstall: () -> Unit,
         onSplit: () -> Unit,
         onFreeform: () -> Unit,
         onSelectMode: () -> Unit
@@ -2389,6 +2409,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                         AppActionRow("Añadir a Favoritos", onDismiss, onAddToFavorites)
                     }
                     AppActionRow("Eliminar", onDismiss, onHide)
+                    AppActionRow("Desinstalar", onDismiss, onUninstall)
                     AppActionRow("Pantalla dividida", onDismiss, onSplit)
                     AppActionRow("Vista emergente", onDismiss, onFreeform)
                     AppActionRow("Modo Selección (Select)", onDismiss, onSelectMode)
