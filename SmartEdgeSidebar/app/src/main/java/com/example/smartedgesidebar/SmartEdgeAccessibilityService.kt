@@ -1228,7 +1228,7 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
             }
             val service = activeService
             if (service != null) {
-                service.startCleanUninstallRun(targetPackage)
+                service.startCleanUninstallRun(listOf(targetPackage))
             } else {
                 Toast.makeText(context, "Activa Smart Edge en Accesibilidad para iniciar la desinstalación limpia automática.", Toast.LENGTH_LONG).show()
                 runCatching {
