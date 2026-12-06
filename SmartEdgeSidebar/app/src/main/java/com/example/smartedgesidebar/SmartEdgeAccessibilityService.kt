@@ -384,10 +384,21 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         if (!launched) advanceCleanUninstall(uninstalled = false)
     }
 
+    private fun verifyAndAdvanceCleanUninstall(attempt: Int = 0) {
+        if (!running || runMode != RunMode.CLEAN_UNINSTALL) return
+        val pkg = currentTarget
+        val gone = pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null
+        if (!gone && attempt < 10) {
+            mainHandler.postDelayed({ verifyAndAdvanceCleanUninstall(attempt + 1) }, 350L)
+            return
+        }
+        advanceCleanUninstall(uninstalled = gone)
+    }
+
     private fun advanceCleanUninstall(uninstalled: Boolean) {
         mainHandler.removeCallbacks(appTimeout)
         val pkg = currentTarget
-        val gone = uninstalled || (pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null)
+        val gone = pkg.isNotBlank() && getApplicationInfoOrNull(pkg) == null
         if (gone && pkg.isNotBlank() && pkg !in stoppedPackages) stoppedPackages.add(pkg)
         overlayStatuses[pkg] = if (gone) ProgressStatus.DONE else ProgressStatus.SKIPPED
         updateOverlayRow(pkg)
@@ -510,7 +521,8 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
                         (n.isClickable || n.parent?.isClickable == true)
                 }
                 if (confirmUninstall != null && clickNodeOrParent(confirmUninstall)) {
-                    mainHandler.postDelayed({ advanceCleanUninstall(uninstalled = true) }, 900L)
+                    resetCleanUninstallTimeout(3800L)
+                    mainHandler.postDelayed({ verifyAndAdvanceCleanUninstall(0) }, 650L)
                 }
             }
         }

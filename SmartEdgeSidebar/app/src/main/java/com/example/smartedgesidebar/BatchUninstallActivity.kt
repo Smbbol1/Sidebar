@@ -2,8 +2,10 @@ package com.example.smartedgesidebar
 
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
@@ -68,6 +70,15 @@ class BatchUninstallActivity : ComponentActivity() {
     private var loading by mutableStateOf(true)
     private var usageGranted by mutableStateOf(false)
 
+    private val packageRemovedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val pkg = intent?.data?.schemeSpecificPart ?: return
+            if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            apps = apps.filterNot { it.packageName == pkg }
+            selectedPackages = selectedPackages - pkg
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         columnCount = getSharedPreferences("smart_edge_preferences", Context.MODE_PRIVATE)
@@ -79,10 +90,30 @@ class BatchUninstallActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED)
+            addDataScheme("package")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(packageRemovedReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(packageRemovedReceiver, filter)
+        }
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(packageRemovedReceiver) }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         usageGranted = hasUsagePermission()
         reloadApps()
+        window?.decorView?.postDelayed({ reloadApps() }, 1200L)
     }
 
     private fun hasUsagePermission(): Boolean {
