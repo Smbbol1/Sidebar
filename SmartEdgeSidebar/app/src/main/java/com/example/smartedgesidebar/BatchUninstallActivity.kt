@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -15,10 +16,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -64,7 +67,7 @@ private data class UninstallGridApp(
 class BatchUninstallActivity : ComponentActivity() {
     private var apps by mutableStateOf<List<UninstallGridApp>>(emptyList())
     private var selectedPackages by mutableStateOf<Set<String>>(emptySet())
-    private var filterMode by mutableStateOf(0)
+    private var filterMode by mutableStateOf(2)
     private var columnCount by mutableStateOf(3)
     private var searchQuery by mutableStateOf("")
     private var loading by mutableStateOf(true)
@@ -162,6 +165,28 @@ class BatchUninstallActivity : ComponentActivity() {
         }
     }
 
+    private fun openTargetApp(pkg: String) {
+        val launch = packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (launch != null) {
+            runCatching { startActivity(launch) }.onFailure {
+                Toast.makeText(this, "No se pudo abrir la aplicación.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(this, "Esta aplicación no tiene pantalla de inicio.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openAppDetails(pkg: String) {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure {
+            Toast.makeText(this, "No se pudo abrir la información de la app.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun formatAppSubtitle(app: UninstallGridApp): String {
         return when (filterMode) {
             1 -> if (!usageGranted) "Sin permiso" else if (app.totalTimeMs <= 0L) "Sin uso" else {
@@ -186,6 +211,7 @@ class BatchUninstallActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun BatchUninstallScreen() {
         var menuExpanded by remember { mutableStateOf(false) }
@@ -323,19 +349,24 @@ class BatchUninstallActivity : ComponentActivity() {
                     items(displayed, key = { it.packageName }) { app ->
                         val isSelected = app.packageName in selectedPackages
                         val subtitle = formatAppSubtitle(app)
-                        val cardModifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) Color(0x2E4EE2C0) else Color(0xFF141820))
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) Color(0xFF4EE2C0) else Color(0xFF222834),
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .clickable {
-                                selectedPackages = if (isSelected) selectedPackages - app.packageName else selectedPackages + app.packageName
-                            }
-                        if (columnCount == 1) {
+                        var itemMenuExpanded by remember(app.packageName) { mutableStateOf(false) }
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            val cardModifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) Color(0x2E4EE2C0) else Color(0xFF141820))
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) Color(0xFF4EE2C0) else Color(0xFF222834),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        selectedPackages = if (isSelected) selectedPackages - app.packageName else selectedPackages + app.packageName
+                                    },
+                                    onLongClick = { itemMenuExpanded = true }
+                                )
+                            if (columnCount == 1) {
                             Row(
                                 modifier = cardModifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -390,6 +421,27 @@ class BatchUninstallActivity : ComponentActivity() {
                                     Spacer(Modifier.height(2.dp))
                                     Text(text = subtitle, color = Color(0xFF4EE2C0), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                                 }
+                            }
+                        }
+                            DropdownMenu(
+                                expanded = itemMenuExpanded,
+                                onDismissRequest = { itemMenuExpanded = false },
+                                containerColor = Color(0xFF1B212C)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Abrir aplicación", color = Color.White, fontSize = 13.sp) },
+                                    onClick = {
+                                        itemMenuExpanded = false
+                                        openTargetApp(app.packageName)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Información", color = Color(0xFF4EE2C0), fontSize = 13.sp) },
+                                    onClick = {
+                                        itemMenuExpanded = false
+                                        openAppDetails(app.packageName)
+                                    }
+                                )
                             }
                         }
                     }
