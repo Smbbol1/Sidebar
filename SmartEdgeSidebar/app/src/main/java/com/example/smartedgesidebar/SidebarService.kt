@@ -1482,7 +1482,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             painter = painterResource(R.drawable.ic_touch_lock),
                             contentDescription = "Bloquear toques; doble toque en el candado para desbloquear",
                             tint = Color.White,
-                            modifier = Modifier.size(headerIconSize).graphicsLayer { shadowElevation = 3.dp.toPx() }
+                            modifier = Modifier.size(headerIconSize)
                         )
                     }
                     Box(
@@ -1497,7 +1497,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             Icons.Default.Settings,
                             contentDescription = "Ajustes",
                             tint = Color.White,
-                            modifier = Modifier.size(headerIconSize).graphicsLayer { shadowElevation = 3.dp.toPx() }
+                            modifier = Modifier.size(headerIconSize)
                         )
                     }
                     Box(modifier = Modifier.size(headerButtonSize)) {
@@ -1505,14 +1505,14 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             modifier = Modifier.fillMaxSize().clickable(
                                 indication = null,
                                 interactionSource = null
-                            ) { toolsMenuExpanded = true },
+                            ) { boltMenuExpanded = false; quickMenuExpanded = false; toolsMenuExpanded = !toolsMenuExpanded && !cacheSubmenuExpanded; cacheSubmenuExpanded = false },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.Build,
                                 contentDescription = "Herramientas de caché",
                                 tint = Color.White,
-                                modifier = Modifier.size(headerIconSize).graphicsLayer { shadowElevation = 3.dp.toPx() }
+                                modifier = Modifier.size(headerIconSize)
                             )
                         }
                         ToolsActionsPopup(
@@ -1606,14 +1606,14 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             modifier = Modifier.fillMaxSize().clickable(
                                 indication = null,
                                 interactionSource = null
-                            ) { boltMenuExpanded = true },
+                            ) { toolsMenuExpanded = false; cacheSubmenuExpanded = false; quickMenuExpanded = false; boltMenuExpanded = !boltMenuExpanded },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_bolt),
                                 contentDescription = "Opciones rápidas",
                                 tint = Color.White,
-                                modifier = Modifier.size(headerIconSize).graphicsLayer { shadowElevation = 3.dp.toPx() }
+                                modifier = Modifier.size(headerIconSize)
                             )
                         }
                         BoltActionsPopup(
@@ -1630,7 +1630,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                         modifier = Modifier.size(headerButtonSize).clickable(
                             indication = null,
                             interactionSource = null,
-                            onClick = { quickMenuExpanded = true }
+                            onClick = { toolsMenuExpanded = false; cacheSubmenuExpanded = false; boltMenuExpanded = false; quickMenuExpanded = !quickMenuExpanded }
                         ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1638,7 +1638,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             Icons.Default.Tune,
                             contentDescription = "Accesos y Mostrar presiones",
                             tint = Color.White,
-                            modifier = Modifier.size(headerIconSize).graphicsLayer { shadowElevation = 3.dp.toPx() }
+                            modifier = Modifier.size(headerIconSize)
                         )
                     }
                     TouchOptionsPopup(
@@ -2183,8 +2183,8 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             Triple("Contactos (Sistema)", listOf("com.android.providers.contacts", "com.samsung.android.providers.contacts"), Icons.Default.Security),
             Triple("Números bloqueados (Sistema)", listOf("com.android.providers.blockednumber"), Icons.Default.Security)
         )
-        Popup(popupPositionProvider = positionProvider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
-            Surface(modifier = Modifier.width(280.dp).heightIn(max = 380.dp), shape = RoundedCornerShape(14.dp), color = Color(0xF21E2228), shadowElevation = 14.dp, border = BorderStroke(1.dp, Color(0xFF333A45))) {
+        Popup(popupPositionProvider = positionProvider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = true)) {
+            Surface(modifier = Modifier.width(280.dp).heightIn(max = 380.dp), shape = RoundedCornerShape(14.dp), color = Color(0xF21E2228), border = BorderStroke(1.dp, Color(0xFF333A45))) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
                     if (menuLevel == 0) {
                         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (enabled) Color(0x332BB99A) else Color.Transparent).clickable { onTogglePresses(!enabled) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2345,7 +2345,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             Popup(
                 popupPositionProvider = positionProvider,
                 onDismissRequest = onDismiss,
-                properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)
+                properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = true)
             ) {
                 Surface(
                     modifier = Modifier.width(280.dp).heightIn(max = 320.dp),
@@ -2439,7 +2439,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             Popup(
                 popupPositionProvider = positionProvider,
                 onDismissRequest = onDismiss,
-                properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)
+                properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = true)
             ) {
                 Column(
                     modifier = Modifier
