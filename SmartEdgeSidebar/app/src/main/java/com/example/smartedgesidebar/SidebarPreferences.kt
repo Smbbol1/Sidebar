@@ -16,7 +16,7 @@ object SidebarPreferences {
     const val TOUCH_ZONE_TOP = "top"
     const val TOUCH_ZONE_BOTTOM = "bottom"
     private val zonedGestures = listOf(GESTURE_TAP, GESTURE_DOUBLE_TAP, GESTURE_TRIPLE_TAP, GESTURE_LONG_PRESS)
-    const val DEFAULT_GESTURE_ACTION_DELAY_MS = 100
+    const val DEFAULT_GESTURE_ACTION_DELAY_MS = 0
     const val DEFAULT_APP_MENU_LONG_PRESS_MS = 1_000
 
     internal fun tapGestureForCount(count: Int): String? = when (count) {
@@ -143,7 +143,7 @@ object SidebarPreferences {
             hideAllLabels = prefs.getBoolean("hide_all_labels", defaults.hideAllLabels),
             favoritesOnly = prefs.getBoolean("favorites_only", defaults.favoritesOnly),
             gestureActionDelaysMs = gestureKeys.associateWith { gesture ->
-                prefs.getInt("gesture_action_delay_$gesture", DEFAULT_GESTURE_ACTION_DELAY_MS).coerceIn(100, 3_000)
+                prefs.getInt("gesture_action_delay_$gesture", DEFAULT_GESTURE_ACTION_DELAY_MS).coerceIn(0, 3_000)
             },
             touchZoneTopPercent = zonedGestures.associateWith { gesture ->
                 prefs.getInt("touch_zone_top_percent_$gesture", 20).coerceIn(0, 100)
@@ -216,7 +216,7 @@ object SidebarPreferences {
     fun setMultiTapDelay(context: Context, value: Int) = preferences(context).edit().putInt("multi_tap_delay_ms", value.coerceIn(100, 300)).apply()
     fun setGestureActionDelay(context: Context, gesture: String, value: Int) {
         if (gesture !in gestureKeys) return
-        preferences(context).edit().putInt("gesture_action_delay_$gesture", value.coerceIn(100, 3_000)).apply()
+        preferences(context).edit().putInt("gesture_action_delay_$gesture", value.coerceIn(0, 3_000)).apply()
     }
     fun setTouchZonePercentage(context: Context, gesture: String, zone: String, value: Int) {
         if (gesture !in zonedGestures || zone !in setOf(TOUCH_ZONE_TOP, TOUCH_ZONE_BOTTOM)) return

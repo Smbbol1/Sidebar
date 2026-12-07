@@ -145,8 +145,13 @@ class SmartEdgeAccessibilityService : AccessibilityService() {
         info.packageNames = null
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         info.notificationTimeout = 0L
-        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+        val inspectionFlags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
             AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        info.flags = if (enabled || touchOn) {
+            info.flags or inspectionFlags
+        } else {
+            info.flags and inspectionFlags.inv()
+        }
         runCatching { setServiceInfo(info) }
     }
 

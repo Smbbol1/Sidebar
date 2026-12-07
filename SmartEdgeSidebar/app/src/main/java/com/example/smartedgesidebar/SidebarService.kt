@@ -228,11 +228,6 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_REFRESH_SETTINGS) {
-            config = SidebarPreferences.load(this)
-            updateHandleLayout()
-            return START_STICKY
-        }
 
         try {
             startAsForegroundService()
@@ -537,17 +532,33 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             performAction(action)
             return
         }
-        val delayMs = config.gestureActionDelaysMs[gesture]
-            ?: SidebarPreferences.DEFAULT_GESTURE_ACTION_DELAY_MS
-        gestureActionHandler.postDelayed({ performAction(action) }, delayMs.toLong())
+        val delayMs = (config.gestureActionDelaysMs[gesture]
+            ?: SidebarPreferences.DEFAULT_GESTURE_ACTION_DELAY_MS).coerceAtLeast(0)
+        if (delayMs == 0) {
+            performAction(action)
+        } else {
+            gestureActionHandler.postDelayed({ performAction(action) }, delayMs.toLong())
+        }
     }
 
     private fun performGesture(gesture: String) {
         val action = config.gestures[gesture] ?: SidebarPreferences.ACTION_NONE
         if (action == SidebarPreferences.ACTION_NONE) return
-        val delayMs = config.gestureActionDelaysMs[gesture]
-            ?: SidebarPreferences.DEFAULT_GESTURE_ACTION_DELAY_MS
-        gestureActionHandler.postDelayed({ performAction(action) }, delayMs.toLong())
+        if (action in setOf(
+                SidebarPreferences.ACTION_TOGGLE_PANEL,
+                SidebarPreferences.ACTION_OPEN_PANEL,
+                SidebarPreferences.ACTION_CLOSE_PANEL
+            )) {
+            performAction(action)
+            return
+        }
+        val delayMs = (config.gestureActionDelaysMs[gesture]
+            ?: SidebarPreferences.DEFAULT_GESTURE_ACTION_DELAY_MS).coerceAtLeast(0)
+        if (delayMs == 0) {
+            performAction(action)
+        } else {
+            gestureActionHandler.postDelayed({ performAction(action) }, delayMs.toLong())
+        }
     }
 
     private fun performAction(action: String) {
@@ -1911,7 +1922,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         onFreeform: () -> Unit,
         onSelectMode: () -> Unit
     ) {
-        val bitmap = remember(app.packageName) { app.icon.toBitmap(width = 96, height = 96).asImageBitmap() }
+        val bitmap = app.imageBitmap
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1984,9 +1995,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         val latestOnDragStart by rememberUpdatedState(onDragStart)
         val latestOnDrag by rememberUpdatedState(onDrag)
         val latestOnDragEnd by rememberUpdatedState(onDragEnd)
-        val bitmap = remember(app.packageName, iconSize) {
-            app.icon.toBitmap(width = iconSize * 2, height = iconSize * 2).asImageBitmap()
-        }
+        val bitmap = app.imageBitmap
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2224,7 +2233,12 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                         var searchQuery by remember { mutableStateOf("") }
                         var localScanTick by remember { mutableStateOf(0) }
                         var selectedPkgs by remember { mutableStateOf(setOf<String>()) }
-                        val scannedApps = remember(refreshTrigger, localScanTick) { scanSafeFreezableApps() }
+                        var scannedApps by remember { mutableStateOf<List<FreezableAppEntry>>(emptyList()) }
+                        androidx.compose.runtime.LaunchedEffect(refreshTrigger, localScanTick) {
+                            scannedApps = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                scanSafeFreezableApps()
+                            }
+                        }
                         val filteredApps = remember(scannedApps, searchQuery) {
                             val q = searchQuery.trim().lowercase()
                             if (q.isEmpty()) scannedApps else scannedApps.filter {
@@ -2448,7 +2462,6 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
     companion object {
         const val ACTION_START = "com.example.smartedgesidebar.action.START"
         const val ACTION_STOP = "com.example.smartedgesidebar.action.STOP"
-        const val ACTION_REFRESH_SETTINGS = "com.example.smartedgesidebar.action.REFRESH_SETTINGS"
         private const val TOUCH_LOCK_DOUBLE_TAP_TIMEOUT_MS = 450L
         private const val CHANNEL_ID = "smart_edge_sidebar_service"
         private const val NOTIFICATION_ID = 7101
@@ -2462,9 +2475,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
 
 private const val HANDLE_LONG_PRESS_TIMEOUT_MS = 700L
 
-private val PANEL_FOREGROUND_TEXT_STYLE = TextStyle(
-    shadow = Shadow(color = Color.Black, offset = Offset(0f, 1f), blurRadius = 2f)
-)
+private val PANEL_FOREGROUND_TEXT_STYLE = TextStyle()
 
 private fun Modifier.appHoldAndDrag(
     packageName: String,
