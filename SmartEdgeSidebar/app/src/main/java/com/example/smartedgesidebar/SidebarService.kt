@@ -167,6 +167,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
     private var handleView: FrameLayout? = null
     private var screenOnReceiver: ScreenOnReceiver? = null
     private var panelView: FrameLayout? = null
+    private var isPanelVisible by mutableStateOf(false)
     private var touchLockView: FrameLayout? = null
     private var handleLayoutParams: WindowManager.LayoutParams? = null
     private var lastUnlockTapAt = 0L
@@ -266,7 +267,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             }
         }
         screenOnReceiver = null
-        removePanel()
+        destroyPanelView()
         removeHandle()
         serviceActive = false
         super.onDestroy()
@@ -671,7 +672,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     private fun togglePanel() {
-        if (panelView == null) {
+        if (!isPanelVisible) {
             try {
                 showPanel()
             } catch (error: RuntimeException) {
@@ -688,9 +689,20 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             tapHandler.post { showPanel() }
             return
         }
-        if (panelView != null || !android.provider.Settings.canDrawOverlays(this)) return
+        if (isPanelVisible || !android.provider.Settings.canDrawOverlays(this)) return
         showFullList = false
         val panelWidth = calculatePanelWidth()
+        panelView?.let { existing ->
+            val lp = existing.layoutParams as? WindowManager.LayoutParams
+            if (lp != null) {
+                lp.width = panelWidth
+                lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                existing.visibility = View.VISIBLE
+                isPanelVisible = true
+                runCatching { windowManager.updateViewLayout(existing, lp) }.onSuccess { return }
+            }
+            destroyPanelView()
+        }
         val view = makePanelView(content = {
             AppSidebar(
                 apps = launchableApps,
@@ -736,6 +748,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         try {
             windowManager.addView(view, params)
             panelView = view
+            isPanelVisible = true
         } catch (error: RuntimeException) {
             CrashDiagnostics.record(this, "Añadir vista del panel", error)
             panelView = null
@@ -760,17 +773,21 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
 
     private fun removePanel() {
         val view = panelView ?: return
-        // Dispose the Compose tree before detaching the overlay so no pending
-        // ripple/render animation can target a ViewRoot that is being removed.
+        if (!isPanelVisible) return
+        isPanelVisible = false
+        view.visibility = View.GONE
+        val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
+        lp.width = 0
+        lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        try { windowManager.updateViewLayout(view, lp) } catch (_: RuntimeException) { destroyPanelView() }
+    }
+
+    private fun destroyPanelView() {
+        isPanelVisible = false
+        val view = panelView ?: return
         (view.getChildAt(0) as? ComposeView)?.disposeComposition()
-        try {
-            windowManager.removeView(view)
-        } catch (_: IllegalArgumentException) {
-        } catch (error: RuntimeException) {
-            CrashDiagnostics.record(this, "Cerrar panel flotante", error)
-        } finally {
-            panelView = null
-        }
+        try { windowManager.removeView(view) } catch (_: IllegalArgumentException) {
+        } catch (error: RuntimeException) { CrashDiagnostics.record(this, "Cerrar panel flotante", error) } finally { panelView = null }
     }
 
     /**
