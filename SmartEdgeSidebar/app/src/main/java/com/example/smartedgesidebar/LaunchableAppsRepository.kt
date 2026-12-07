@@ -38,13 +38,9 @@ internal object LaunchableAppsRepository {
     fun preload(context: Context) {
         if (cachedApps != null) return
         val appContext = context.applicationContext
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (cachedApps == null) {
-                executor.execute {
-                    if (cachedApps == null) cachedApps = query(appContext)
-                }
-            }
-        }, 1_200L)
+        executor.execute {
+            if (cachedApps == null) cachedApps = query(appContext)
+        }
     }
 
     fun get(context: Context): List<LaunchableApp> {
@@ -68,7 +64,7 @@ internal object LaunchableAppsRepository {
         val canvas = Canvas(bmp)
         setBounds(0, 0, sizePx, sizePx)
         draw(canvas)
-        return bmp.asImageBitmap()
+        return bmp.asImageBitmap().apply { prepareToDraw() }
     }
 
     private fun query(context: Context): List<LaunchableApp> {

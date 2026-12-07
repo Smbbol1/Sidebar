@@ -2028,18 +2028,20 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                     onDrag = latestOnDrag,
                     onDragEnd = latestOnDragEnd
                 )
-                .graphicsLayer {
-                    // Read the offset in the layer block: only the dragged cell needs a
-                    // graphics-layer update for each pointer frame. The pointer detector
-                    // is deliberately outside this transformed layer so its local
-                    // coordinates remain stable while the cell follows the finger.
-                    val offset = if (isDragging) dragOffset.value else Offset.Zero
-                    translationX = offset.x
-                    translationY = offset.y
-                    scaleX = if (isDragging) 1.06f else 1f
-                    scaleY = if (isDragging) 1.06f else 1f
-                    shadowElevation = if (isDragging) 10.dp.toPx() else 0f
-                }
+                .then(
+                    if (isDragging) {
+                        Modifier.graphicsLayer {
+                            val offset = dragOffset.value
+                            translationX = offset.x
+                            translationY = offset.y
+                            scaleX = 1.06f
+                            scaleY = 1.06f
+                            shadowElevation = 10.dp.toPx()
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(vertical = if (compact) 0.dp else 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
