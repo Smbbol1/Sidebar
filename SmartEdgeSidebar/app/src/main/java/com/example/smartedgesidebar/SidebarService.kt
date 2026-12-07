@@ -697,9 +697,11 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             if (lp != null) {
                 lp.width = panelWidth
                 lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                existing.visibility = View.VISIBLE
                 isPanelVisible = true
-                runCatching { windowManager.updateViewLayout(existing, lp) }.onSuccess { return }
+                runCatching {
+                    windowManager.updateViewLayout(existing, lp)
+                    existing.visibility = View.VISIBLE
+                }.onSuccess { return }
             }
             destroyPanelView()
         }
@@ -777,7 +779,6 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         isPanelVisible = false
         view.visibility = View.GONE
         val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
-        lp.width = 0
         lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         try { windowManager.updateViewLayout(view, lp) } catch (_: RuntimeException) { destroyPanelView() }
     }
