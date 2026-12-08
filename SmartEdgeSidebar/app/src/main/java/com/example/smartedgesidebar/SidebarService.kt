@@ -773,11 +773,17 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
         }
     }
 
+    private val idlePanelCleanup = Runnable {
+        if (!isPanelVisible) destroyPanelView()
+    }
+
     private fun removePanel() {
         val view = panelView ?: return
         if (!isPanelVisible) return
         isPanelVisible = false
         view.visibility = View.GONE
+        tapHandler.removeCallbacks(idlePanelCleanup)
+        tapHandler.postDelayed(idlePanelCleanup, 90_000L)
         val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
         lp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         try { windowManager.updateViewLayout(view, lp) } catch (_: RuntimeException) { destroyPanelView() }
@@ -1210,8 +1216,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             val label = runCatching { packageManager.getApplicationLabel(info).toString() }.getOrDefault(pkg).ifBlank { pkg }
             @Suppress("DEPRECATION")
             val installTime = runCatching { packageManager.getPackageInfo(pkg, flags).firstInstallTime }.getOrDefault(0L)
-            val iconBmp = runCatching { info.loadIcon(packageManager).toBitmap(72, 72).asImageBitmap().apply { prepareToDraw() } }.getOrNull()
-            FreezableAppEntry(label, pkg, iconBmp, frozen, isSystem, isSafeSystem, installTime, usageMap[pkg] ?: 0L)
+            FreezableAppEntry(label, pkg, null, frozen, isSystem, isSafeSystem, installTime, usageMap[pkg] ?: 0L)
         }
     }
 
@@ -2184,7 +2189,7 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
             Triple("Contactos (Sistema)", listOf("com.android.providers.contacts", "com.samsung.android.providers.contacts"), Icons.Default.Security),
             Triple("Números bloqueados (Sistema)", listOf("com.android.providers.blockednumber"), Icons.Default.Security)
         )
-        Popup(popupPositionProvider = positionProvider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = true)) {
+        Popup(popupPositionProvider = positionProvider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = (menuLevel == 3), dismissOnBackPress = (menuLevel == 3), dismissOnClickOutside = true)) {
             Surface(modifier = Modifier.width(280.dp).heightIn(max = 380.dp), shape = RoundedCornerShape(14.dp), color = Color(0xF21E2228), border = BorderStroke(1.dp, Color(0xFF333A45))) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
                     if (menuLevel == 0) {
@@ -2341,8 +2346,13 @@ class SidebarService : LifecycleService(), SavedStateRegistryOwner {
                             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).height(1.dp).background(Color(0xFF2D3440)))
                             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp)).background(if (isChecked) Color(0x262BB99A) else Color.Transparent).clickable { selectedPkgs = if (isChecked) selectedPkgs - app.packageName else selectedPkgs + app.packageName }.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = isChecked, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = Color(0xFF4EE2C0), uncheckedColor = Color(0xFF8E99A8)))
-                                if (app.icon != null) {
-                                    Image(bitmap = app.icon, contentDescription = app.label, modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)))
+                                val rowIcon = remember(app.packageName) {
+                                    app.icon ?: runCatching {
+                                        packageManager.getApplicationIcon(app.packageName).toBitmap(56, 56).asImageBitmap()
+                                    }.getOrNull()
+                                }
+                                if (rowIcon != null) {
+                                    Image(bitmap = rowIcon, contentDescription = app.label, modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)))
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Column(Modifier.weight(1f)) {

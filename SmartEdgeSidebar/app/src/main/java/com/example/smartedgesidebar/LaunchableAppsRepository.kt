@@ -23,7 +23,7 @@ internal data class LaunchableApp(
 )
 
 internal object LaunchableAppsRepository {
-    private const val CACHED_ICON_PX = 96
+    private const val CACHED_ICON_PX = 64
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread({
